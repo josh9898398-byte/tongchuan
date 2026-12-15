@@ -11,7 +11,7 @@
 
   /* ---------- 设置 ---------- */
   const DEF = {
-    engine: 'gemini', voiceOn: false, speakZh: true, speakPt: true, headset: false, fontSize: 20, wsLang: 'pt',
+    engine: 'gemini', pair: 'zh-pt', voiceOn: false, speakZh: true, speakPt: true, speakEn: true, headset: false, fontSize: 20, wsLang: 'pt',
     geminiKey: '', geminiModel: 'gemini-4-live-translate', geminiVoice: '',
     azSpeechKey: '', azSpeechRegion: '', msKey: '', msRegion: '',
     sumEngine: 'gemini', geminiSumModel: 'gemini-3.5-flash-lite', dsKey: '', dsBase: 'https://api.deepseek.com', dsModel: 'deepseek-flash',
@@ -23,9 +23,9 @@
   const TEXT_FIELDS = ['geminiKey', 'geminiModel', 'geminiVoice', 'azSpeechKey', 'azSpeechRegion', 'msKey', 'msRegion', 'geminiSumModel', 'dsKey', 'dsBase', 'dsModel'];
 
   const ENGINES = {
-    gemini: { name: 'Gemini 免费同传', desc: '自动分辨谁在说中文、谁在说葡语，边说边翻，声音最自然。免费；谷歌可能用内容改进产品，敏感会议换方式 2 或 3。' },
-    azure: { name: '微软语音翻译', desc: '也能自动分辨两种语言，内容不拿去训练。每月免费 5 小时（按开着麦克风的时间算），用完当月停用，不会扣钱。' },
-    browser: { name: '浏览器识别 + 微软翻译', desc: '识别不限时长，翻译每月免费 200 万字符。一次只听一种语言：换人说话时点一下「中文 / Português」。' }
+    gemini: { name: 'Gemini 免费同传', desc: '自动分辨选中的两种语言，边说边翻，声音最自然。免费；谷歌可能用内容改进产品，敏感会议换方式 2 或 3。' },
+    azure: { name: '微软语音翻译', desc: '也能自动分辨选中的两种语言，内容不拿去训练。每月免费 5 小时（按开着麦克风的时间算），用完当月停用，不会扣钱。' },
+    browser: { name: '浏览器识别 + 微软翻译', desc: '识别不限时长，翻译每月免费 200 万字符。一次只听一种语言：换人说话时点一下下面的语言按钮。' }
   };
 
   /* ---------- 小工具 ---------- */
@@ -90,6 +90,7 @@
       if (!this.voices.length) this.load();
       const v = this.voices;
       if (l === 'zh') return v.find(x => /^zh[-_]CN/i.test(x.lang)) || v.find(x => /^zh/i.test(x.lang)) || null;
+      if (l === 'en') return v.find(x => /^en[-_]US/i.test(x.lang)) || v.find(x => /^en/i.test(x.lang)) || null;
       return v.find(x => /^pt[-_]BR/i.test(x.lang)) || v.find(x => /^pt/i.test(x.lang)) || null;
     },
     unlock() { try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (e) { /* 不支持朗读 */ } },
@@ -98,7 +99,7 @@
       if (!('speechSynthesis' in window) || !text) return;
       if (this.waiting >= 3) { speechSynthesis.cancel(); this.waiting = 0; }   // 积压太多只读最新的
       const u = new SpeechSynthesisUtterance(text);
-      u.lang = l === 'zh' ? 'zh-CN' : 'pt-BR';
+      u.lang = C.LOCALE[l] || 'pt-BR';
       const v = this.pick(l); if (v) u.voice = v;
       u.rate = parseFloat(S.ttsRate) || 1;
       this.waiting++;
@@ -110,14 +111,14 @@
     stop() { try { speechSynthesis.cancel(); } catch (e) { /* ignore */ } this.waiting = 0; this.idleCbs = []; }
   };
   if ('speechSynthesis' in window) { TTS.load(); try { speechSynthesis.onvoiceschanged = () => TTS.load(); } catch (e) { /* ignore */ } }
-  const wantSpeak = (dst) => S.voiceOn && (dst === 'zh' ? S.speakZh : S.speakPt);
+  const wantSpeak = (dst) => S.voiceOn && (dst === 'zh' ? S.speakZh : dst === 'en' ? S.speakEn : S.speakPt);
 
   /* ---------- 当前这次同传 ---------- */
   let running = false, eng = null, sess = null, viewing = null, tickTimer = null;
   const live = new Map();   // id -> 元素
 
   function newSession() {
-    sess = { id: 's' + Date.now(), start: Date.now(), end: 0, engine: S.engine, engineName: ENGINES[S.engine].name, entries: [], summary: '' };
+    sess = { id: 's' + Date.now(), start: Date.now(), end: 0, engine: S.engine, engineName: ENGINES[S.engine].name, pair: S.pair, entries: [], summary: '' };
     viewing = sess;
     $('#entries').innerHTML = ''; $('#sumBox').innerHTML = ''; live.clear();
     $('#empty').hidden = true;
@@ -134,15 +135,15 @@
       el.innerHTML = '<div class="meta"></div><div class="s"></div><div class="d"></div>';
       $('#entries').appendChild(el); live.set(e.id, el);
     }
-    el.className = 'e ' + (e.src === 'zh' ? 'zh' : 'pt') + (e.final ? '' : ' live');
-    el.children[0].textContent = C.hhmmss(e.t) + ' · ' + C.langLabel(e.src) + ' → ' + C.langLabel(e.dst || C.other(e.src));
+    el.className = 'e ' + (['zh', 'pt', 'en'].includes(e.src) ? e.src : 'pt') + (e.final ? '' : ' live');
+    el.children[0].textContent = C.hhmmss(e.t) + ' · ' + C.langLabel(e.src) + ' → ' + C.langLabel(e.dst || C.other(e.src, S.pair));
     el.children[1].textContent = e.srcText || '';
     el.children[2].textContent = e.dstText || '';
     if (stick) logEl.scrollTop = logEl.scrollHeight;
   }
   function dropEntry(e) { const el = live.get(e.id); if (el) el.remove(); live.delete(e.id); }
   function finalEntry(e) {
-    const rec = { id: e.id, t: e.t, src: e.src, dst: e.dst || C.other(e.src), srcText: (e.srcText || '').trim(), dstText: (e.dstText || '').trim(), final: true };
+    const rec = { id: e.id, t: e.t, src: e.src, dst: e.dst || C.other(e.src, S.pair), pair: S.pair, srcText: (e.srcText || '').trim(), dstText: (e.dstText || '').trim(), final: true };
     if (!rec.srcText && !rec.dstText) { dropEntry(e); return; }
     renderEntry(rec);
     if (sess) {
@@ -271,7 +272,7 @@
     const onState = (tgt) => (st, info) => {
       if (dead) return;
       if (st === 'ready') {
-        readyCount = (links.zh.ready ? 1 : 0) + (links.pt.ready ? 1 : 0);
+        readyCount = P.filter(l => links[l].ready).length;
         status(readyCount === 2 ? '已连上，开始说话吧。' : '正在连接 Gemini…（' + readyCount + '/2）');
       } else if (st === 'retry') {
         status('网络断了一下，正在重连…');
@@ -288,12 +289,13 @@
       }
     };
 
-    for (const tgt of ['zh', 'pt']) {
-      asm[tgt] = new C.GeminiAssembler(tgt, onEntry);
+    const P = C.pairOf(S.pair);
+    for (const tgt of P) {
+      asm[tgt] = new C.GeminiAssembler(tgt, onEntry, { pair: S.pair });
       links[tgt] = new GeminiLink(tgt, (m) => {
         asm[tgt].handle(m);
         const parts = m.serverContent && m.serverContent.modelTurn && m.serverContent.modelTurn.parts;
-        if (parts && player && wantSpeak(tgt)) {
+        if (parts && player && wantSpeak(tgt) && (!asm[tgt].cur || asm[tgt].speaking())) {   // 说的本来就是这种语言时不出声
           for (const p of parts) {
             const d = p.inlineData;
             if (d && d.data && /audio/.test(d.mimeType || 'audio')) {
@@ -313,20 +315,20 @@
       const out = C.floatToInt16(resampler.process(gate ? new Float32Array(f32.length) : f32));
       chunker.push(out, (chunk) => {
         const json = JSON.stringify(C.geminiAudio(C.int16ToB64(chunk)));
-        links.zh.send(json); links.pt.send(json);
+        links[P[0]].send(json); links[P[1]].send(json);
       });
     });
     resampler = new C.Resampler(rate, 16000);
     player = new Player(Mic.ctx);
     status('正在连接 Gemini…');
-    links.zh.start(); links.pt.start();
-    tickTimer = setInterval(() => { asm.zh.tick(); asm.pt.tick(); }, 500);
+    links[P[0]].start(); links[P[1]].start();
+    tickTimer = setInterval(() => { asm[P[0]].tick(); asm[P[1]].tick(); }, 500);
 
     return {
       stop() {
         dead = true;
-        links.zh.stop(); links.pt.stop();
-        asm.zh.finish(); asm.pt.finish();
+        P.forEach(l => links[l].stop());
+        P.forEach(l => asm[l].finish());
         if (player) player.flush();
         Mic.stop();
       },
@@ -343,30 +345,31 @@
     const sdk = window.SpeechSDK;
     if (!sdk) throw new UserErr('微软语音组件没加载成功，请刷新页面再试。');
     const cfg = sdk.SpeechTranslationConfig.fromEndpoint(new URL('wss://' + region + '.stt.speech.microsoft.com/speech/universal/v2'), key);
-    cfg.addTargetLanguage('zh-Hans'); cfg.addTargetLanguage('pt');
+    const P = C.pairOf(S.pair);
+    P.forEach(l => cfg.addTargetLanguage(C.MT[l]));
     cfg.setProperty(sdk.PropertyId.SpeechServiceConnection_LanguageIdMode, 'Continuous');
-    const auto = sdk.AutoDetectSourceLanguageConfig.fromLanguages(['zh-CN', 'pt-BR']);
+    const auto = sdk.AutoDetectSourceLanguageConfig.fromLanguages(P.map(l => C.LOCALE[l]));
     try { if (sdk.LanguageIdMode) auto.mode = sdk.LanguageIdMode.Continuous; } catch (e) { /* 旧版本没有 */ }
     const rec = sdk.TranslationRecognizer.FromConfig(cfg, auto, sdk.AudioConfig.fromDefaultMicrophoneInput());
     let cur = null, n = 0, dead = false;
     const muted = () => S.voiceOn && !S.headset && TTS.busy();
-    const langOf = (r) => { try { return C.base(sdk.AutoDetectSourceLanguageResult.fromResult(r).language); } catch (e) { return ''; } };
-    const tr = (r, dst) => { try { return r.translations.get(dst === 'zh' ? 'zh-Hans' : 'pt') || ''; } catch (e) { return ''; } };
+    const langOf = (r) => { try { const b = C.base(sdk.AutoDetectSourceLanguageResult.fromResult(r).language); return b ? C.fit(b, S.pair) : ''; } catch (e) { return ''; } };
+    const tr = (r, dst) => { try { return r.translations.get(C.MT[dst]) || ''; } catch (e) { return ''; } };
 
     rec.recognizing = (s, e) => {
       if (muted()) return;
-      const l = langOf(e.result) || (cur && cur.src) || 'pt';
+      const l = langOf(e.result) || (cur && cur.src) || P[0];
       if (!cur) cur = { id: 'a' + Date.now().toString(36) + (n++), t: Date.now() };
-      cur.src = l; cur.dst = C.other(l); cur.srcText = e.result.text; cur.dstText = tr(e.result, cur.dst); cur.final = false;
+      cur.src = l; cur.dst = C.other(l, S.pair); cur.srcText = e.result.text; cur.dstText = tr(e.result, cur.dst); cur.final = false;
       renderEntry(cur);
     };
     rec.recognized = (s, e) => {
       const r = e.result;
       if (muted()) { if (cur) dropEntry(cur); cur = null; return; }
       if (r.reason === sdk.ResultReason.TranslatedSpeech && r.text) {
-        const l = langOf(r) || (cur && cur.src) || 'pt';
+        const l = langOf(r) || (cur && cur.src) || P[0];
         const ent = cur || { id: 'a' + Date.now().toString(36) + (n++), t: Date.now() };
-        ent.src = l; ent.dst = C.other(l); ent.srcText = r.text; ent.dstText = tr(r, ent.dst);
+        ent.src = l; ent.dst = C.other(l, S.pair); ent.srcText = r.text; ent.dstText = tr(r, ent.dst);
         finalEntry(ent);
         if (wantSpeak(ent.dst)) TTS.say(ent.dstText, ent.dst);
       } else if (cur) dropEntry(cur);
@@ -403,7 +406,7 @@
   async function msTranslate(text, from, to) {
     const key = S.msKey.trim();
     if (!key) throw new UserErr('还没填微软翻译 Key');
-    const url = 'https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&from=' + (from === 'zh' ? 'zh-Hans' : 'pt') + '&to=' + (to === 'zh' ? 'zh-Hans' : 'pt');
+    const url = 'https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&from=' + C.MT[from] + '&to=' + C.MT[to];
     const h = { 'Ocp-Apim-Subscription-Key': key, 'Content-Type': 'application/json' };
     if (S.msRegion.trim()) h['Ocp-Apim-Subscription-Region'] = S.msRegion.trim();
     const res = await fetch(url, { method: 'POST', headers: h, body: JSON.stringify([{ Text: text }]) });
@@ -429,13 +432,13 @@
     function showLive(p) {
       if (!p) { if (liveE) { dropEntry(liveE); liveE = null; } return; }
       if (!liveE) liveE = { id: 'w' + Date.now().toString(36) + (n++), t: Date.now() };
-      liveE.src = S.wsLang; liveE.dst = C.other(S.wsLang); liveE.srcText = p; liveE.dstText = ''; liveE.final = false;
+      liveE.src = S.wsLang; liveE.dst = C.other(S.wsLang, S.pair); liveE.srcText = p; liveE.dstText = ''; liveE.final = false;
       renderEntry(liveE);
     }
     async function commit(text) {
       const e = liveE || { id: 'w' + Date.now().toString(36) + (n++), t: Date.now() };
       liveE = null;
-      e.src = S.wsLang; e.dst = C.other(e.src); e.srcText = text; e.dstText = ''; e.final = false;
+      e.src = S.wsLang; e.dst = C.other(e.src, S.pair); e.srcText = text; e.dstText = ''; e.final = false;
       renderEntry(e);
       try {
         e.dstText = await msTranslate(text, e.src, e.dst);
@@ -455,7 +458,7 @@
       if (stopped) return;
       com.reset();
       const r = new SR();
-      r.lang = S.wsLang === 'zh' ? 'zh-CN' : 'pt-BR';
+      r.lang = C.LOCALE[S.wsLang] || 'pt-BR';
       r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
       r.onresult = (ev) => {
         errCount = 0;
@@ -484,7 +487,7 @@
     }
     make();
     meterFake(true);
-    status('已开始。现在听的是：' + (S.wsLang === 'zh' ? '中文' : '葡语') + '。换人说话时点上面的按钮。');
+    status('已开始。现在听的是：' + C.langName(S.wsLang) + '。换人说话时点上面的按钮。');
     return {
       stop() {
         stopped = true; meterFake(false);
@@ -499,7 +502,7 @@
         if (rec) { try { rec.onend = null; rec.abort(); } catch (e) { /* ignore */ } }
         rec = null;
         if (!paused) make();
-        flash('现在听的是：' + (S.wsLang === 'zh' ? '中文' : '葡语'));
+        flash('现在听的是：' + C.langName(S.wsLang));
       },
       resume() { if (!stopped && !paused && !rec) make(); }
     };
@@ -525,6 +528,7 @@
   function setRunningUI(on) {
     const b = $('#go'); b.textContent = on ? '停止' : '开始'; b.classList.toggle('on', on);
     $('#engine').disabled = on;
+    document.querySelectorAll('#pairBox button').forEach(b => { b.disabled = on; });
   }
 
   async function start() {
@@ -573,7 +577,7 @@
 
   /* ---------- 总结 ---------- */
   async function summarize(s, how) {
-    const prompt = C.summaryPrompt(s.entries, { portuguese: S.sumPt });
+    const prompt = C.summaryPrompt(s.entries, { portuguese: S.sumPt, pairName: pairName(s.pair) });
     if (how === 'gemini') {
       if (!S.geminiKey.trim()) throw new UserErr('还没填 Gemini Key');
       const model = (S.geminiSumModel || 'gemini-3.5-flash-lite').trim().replace(/^models\//, '');
@@ -608,6 +612,7 @@
     return ((j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '').trim();
   }
 
+  function pairName(p) { const P = C.pairOf(p); return C.langName(P[0]).replace('葡语', '巴西葡语') + '和' + C.langName(P[1]).replace('葡语', '巴西葡语'); }
   function fileName(s) { const d = new Date(s.start); return '同传记录-' + C.dateStr(s.start) + '-' + C.pad(d.getHours()) + C.pad(d.getMinutes()) + '.md'; }
 
   function renderSummaryBox(s) {
@@ -635,7 +640,7 @@
       b.disabled = false; b.textContent = '重新生成';
     };
     const toWeb = async (url, name) => {
-      const ok = await copyText(C.summaryPrompt(s.entries, { portuguese: S.sumPt }));
+      const ok = await copyText(C.summaryPrompt(s.entries, { portuguese: S.sumPt, pairName: pairName(s.pair) }));
       status(ok ? '已复制要求和记录，到 ' + name + ' 里粘贴发送就行。' : '复制失败，请用「复制全部记录」。', !ok);
       if (ok) openLink(url);
     };
@@ -672,9 +677,24 @@
     if (!S.voiceOn) TTS.stop();
   }
   function setLang(l) {
-    S.wsLang = l === 'zh' ? 'zh' : 'pt'; save();
+    const P = C.pairOf(S.pair);
+    S.wsLang = P.includes(l) ? l : P[1]; save();
     document.querySelectorAll('#langBox button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.l === S.wsLang)));
     if (running && eng && eng.switchLang) eng.switchLang();
+  }
+  function setPair(p) {
+    S.pair = C.PAIRS[p] ? p : 'zh-pt'; save();
+    const P = C.pairOf(S.pair);
+    document.querySelectorAll('#pairBox button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.p === S.pair)));
+    $('#pairSub').textContent = C.langNative(P[0]) + ' ⇄ ' + C.langNative(P[1]);
+    // 方式 3 的语言按钮跟着这组变
+    $('#langBox').innerHTML = P.map(l => '<button type="button" data-l="' + l + '" aria-pressed="false">' + C.langNative(l) + '</button>').join('');
+    document.querySelectorAll('#langBox button').forEach(b => { b.onclick = () => setLang(b.dataset.l); });
+    // 只显示这组里用得到的"播放"选项
+    $('#speakZh').parentElement.hidden = !P.includes('zh');
+    $('#speakPt').parentElement.hidden = !P.includes('pt');
+    $('#speakEn').parentElement.hidden = !P.includes('en');
+    setLang(S.wsLang);
   }
   function setFont(px) {
     S.fontSize = Math.max(14, Math.min(40, px)); save();
@@ -684,11 +704,11 @@
   $('#engine').onchange = (e) => setEngine(e.target.value);
   $('#outText').onclick = () => setVoice(false);
   $('#outVoice').onclick = () => { setVoice(true); TTS.unlock(); };
-  for (const id of ['speakZh', 'speakPt', 'headset']) {
+  for (const id of ['speakZh', 'speakPt', 'speakEn', 'headset']) {
     const el = $('#' + id); el.checked = !!S[id];
     el.onchange = () => { S[id] = el.checked; save(); };
   }
-  document.querySelectorAll('#langBox button').forEach(b => { b.onclick = () => setLang(b.dataset.l); });
+  document.querySelectorAll('#pairBox button').forEach(b => { b.onclick = () => { if (!running) setPair(b.dataset.p); }; });
   $('#go').onclick = () => { if (running) stopAll(false); else start(); };
   $('#fsUp').onclick = () => setFont(S.fontSize + 2);
   $('#fsDown').onclick = () => setFont(S.fontSize - 2);
@@ -697,7 +717,7 @@
   document.addEventListener('keydown', (e) => {
     if (e.code !== 'Space' || S.engine !== 'browser' || !running) return;
     const t = e.target; if (t && /INPUT|SELECT|TEXTAREA|BUTTON/.test(t.tagName)) return;
-    e.preventDefault(); setLang(S.wsLang === 'zh' ? 'pt' : 'zh');
+    e.preventDefault(); setLang(C.other(S.wsLang, S.pair));
   });
 
   document.addEventListener('visibilitychange', () => {
@@ -780,7 +800,7 @@
   $('#btnHist').onclick = () => { renderHistory(); openSheet('#histSheet'); };
 
   /* ---------- 启动 ---------- */
-  setEngine(S.engine); setVoice(S.voiceOn); setLang(S.wsLang); setFont(S.fontSize);
+  setEngine(S.engine); setVoice(S.voiceOn); setPair(S.pair); setFont(S.fontSize);
   if (!S.geminiKey && !S.msKey && !S.azSpeechKey) status('第一次用：先点右上角「设置」填 Key。');
   if (location.protocol === 'http:' && !/^(localhost|127\.)/.test(location.hostname)) status('这个网址不是 https，浏览器不会给麦克风权限。', true);
   window.__sc = { S, C, stopAll, start, get sess() { return sess; }, get viewing() { return viewing; } };

@@ -8,10 +8,27 @@
     const c = String(code || '').toLowerCase();
     if (c.startsWith('zh') || c.startsWith('cmn') || c.startsWith('yue')) return 'zh';
     if (c.startsWith('pt')) return 'pt';
+    if (c.startsWith('en')) return 'en';
     return c ? c.slice(0, 2) : '';
   };
-  C.other = function (l) { return l === 'zh' ? 'pt' : 'zh'; };
-  C.langLabel = function (l) { return l === 'zh' ? '中' : l === 'pt' ? '葡' : (l || '?').toUpperCase(); };
+  // 可选的语言组合：开始前选一组，只在这两种语言之间翻
+  C.PAIRS = { 'zh-pt': ['zh', 'pt'], 'zh-en': ['zh', 'en'], 'pt-en': ['pt', 'en'] };
+  C.pairOf = function (p) { return C.PAIRS[p] || C.PAIRS['zh-pt']; };
+  C.other = function (l, pair) { const P = C.pairOf(pair); return l === P[0] ? P[1] : P[0]; };
+  // 识别出的语言不在这组里（比如葡语被认成英语）时，归到这组里最可能的那种
+  C.fit = function (l, pair) {
+    const P = C.pairOf(pair);
+    if (P.includes(l)) return l;
+    if (P.includes('pt') && l !== 'zh') return 'pt';
+    if (P.includes('en') && l !== 'zh') return 'en';
+    return P.includes('zh') ? 'zh' : P[0];
+  };
+  C.langLabel = function (l) { return l === 'zh' ? '中' : l === 'pt' ? '葡' : l === 'en' ? '英' : (l || '?').toUpperCase(); };
+  C.langName = function (l) { return l === 'zh' ? '中文' : l === 'pt' ? '葡语' : l === 'en' ? '英语' : l; };
+  C.langNative = function (l) { return l === 'zh' ? '中文' : l === 'pt' ? 'Português' : 'English'; };
+  C.LOCALE = { zh: 'zh-CN', pt: 'pt-BR', en: 'en-US' };          // 识别、朗读用
+  C.MT = { zh: 'zh-Hans', pt: 'pt', en: 'en' };                   // 微软翻译用
+  C.GEMINI_TARGET = { zh: 'zh-Hans', pt: 'pt-BR', en: 'en' };     // Gemini 同传目标
 
   /* ---------- 音频：重采样、分块、编码 ---------- */
   // 把麦克风的采样率（常见 48000 / 44100）线性插值降到 16000
@@ -95,7 +112,7 @@
   C.geminiSetup = function (o) {
     const gen = {
       responseModalities: ['AUDIO'],
-      translationConfig: { targetLanguageCode: o.target === 'zh' ? 'zh-Hans' : 'pt-BR', echoTargetLanguage: false }
+      translationConfig: { targetLanguageCode: C.GEMINI_TARGET[o.target] || 'zh-Hans', echoTargetLanguage: false }
     };
     if (o.voice) gen.speechConfig = { voiceConfig: { prebuiltVoiceConfig: { voiceName: o.voice } } };
     const m = String(o.model || 'gemini-4-live-translate').trim();
@@ -130,6 +147,7 @@
       this.emit = emit;              // emit(type, entry)  type: 'update' | 'final' | 'drop'
       this.idleMs = (opt && opt.idleMs) || 3500;
       this.now = (opt && opt.now) || (() => Date.now());
+      this.pair = (opt && opt.pair) || 'zh-pt';
       this.seq = 0;
       this.cur = null;
     }
@@ -149,14 +167,14 @@
       const it = sc.inputTranscription, ot = sc.outputTranscription;
       if (it && (it.text || it.languageCode)) {
         const e = this.cur || this._new();
-        if (it.languageCode) e.src = C.base(it.languageCode);
+        if (it.languageCode) e.src = C.fit(C.base(it.languageCode), this.pair);
         e.srcText += it.text || '';
         this._touch(e);
       }
       if (ot && ot.text) {
         const e = this.cur || this._new();
         e.dstText += ot.text;
-        if (!e.src) e.src = C.other(this.target);
+        if (!e.src) e.src = C.other(this.target, this.pair);
         this._touch(e);
       }
       if (sc.turnComplete || sc.generationComplete) this.finish();
@@ -216,14 +234,14 @@
   C.transcriptText = function (entries) {
     return entries.filter(e => (e.srcText || e.dstText)).map(e => {
       const s = (e.srcText || '').trim(), d = (e.dstText || '').trim();
-      return '[' + C.hhmmss(e.t) + '] ' + C.langLabel(e.src) + '：' + s + (d ? '\n           ' + C.langLabel(e.dst || C.other(e.src)) + '：' + d : '');
+      return '[' + C.hhmmss(e.t) + '] ' + C.langLabel(e.src) + '：' + s + (d ? '\n           ' + C.langLabel(e.dst || C.other(e.src, e.pair)) + '：' + d : '');
     }).join('\n');
   };
 
   C.summaryPrompt = function (entries, opt) {
     const pt = opt && opt.portuguese;
     return [
-      '你是会议记录助手。下面是一段中文和巴西葡语对话的同声传译记录。每条是：时间、说话的语言、原文，下一行是机器译文。',
+      '你是会议记录助手。下面是一段' + ((opt && opt.pairName) || '中文和巴西葡语') + '对话的同声传译记录。每条是：时间、说话的语言、原文，下一行是机器译文。',
       '语音识别和机器翻译都可能有错字或错译，请结合上下文理解，以原文为准。',
       '',
       '请用简体中文输出，格式如下：',

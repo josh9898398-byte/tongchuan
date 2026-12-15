@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>葡中同传</title>
-<meta name="description" content="中文和巴西葡语双向同声传译，可只看文字或播放语音，结束后自动总结。">
+<meta name="description" content="中文、巴西葡语、英语任选两种双向同声传译，可只看文字或播放语音，结束后自动总结。">
 <meta name="theme-color" content="#0b3b3c">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -16,8 +16,9 @@
 <style>
 :root{color-scheme:light dark;
   --bg:light-dark(#f4f7f6,#0d1517);--card:light-dark(#ffffff,#152124);--ink:light-dark(#10201f,#e7efed);
-  --mute:light-dark(#5c6f6d,#93a7a4);--line:light-dark(#d9e2e0,#26363a);--brand:#0b3b3c;--acc:#f2a516;--zh:#c8372d;--pt:#1f8a4c;--warn:#b3261e}
+  --mute:light-dark(#5c6f6d,#93a7a4);--line:light-dark(#d9e2e0,#26363a);--brand:#0b3b3c;--acc:#f2a516;--zh:#c8372d;--pt:#1f8a4c;--en:light-dark(#2b5fb8,#7aa7ff);--warn:#b3261e}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI","Microsoft YaHei",Roboto,sans-serif;display:flex;flex-direction:column;overflow-x:clip;
   padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
@@ -43,6 +44,8 @@ select{border:1px solid var(--line);background:var(--bg);border-radius:10px;min-
 .langs button{min-height:52px;font-size:18px;font-weight:600}
 .langs button[aria-pressed=true][data-l=zh]{background:var(--zh);color:#fff;border-color:var(--zh)}
 .langs button[aria-pressed=true][data-l=pt]{background:var(--pt);color:#fff;border-color:var(--pt)}
+.langs button[aria-pressed=true][data-l=en]{background:var(--en);color:#fff;border-color:var(--en)}
+.e.en{border-left-color:var(--en)}
 main{flex:1;overflow-y:auto;padding:12px 14px 20px;-webkit-overflow-scrolling:touch}
 .empty{color:var(--mute);text-align:center;margin:40px auto;max-width:30em}
 .empty b{color:var(--ink)}
@@ -86,7 +89,7 @@ footer{background:var(--card);border-top:1px solid var(--line);padding:10px 14px
 </head>
 <body>
 <header>
-  <h1>葡中同传<small>中文 ⇄ Português</small></h1>
+  <h1>葡中同传<small id="pairSub">中文 ⇄ Português</small></h1>
   <button id="btnHist" type="button">记录</button>
   <button id="btnSet" type="button">设置</button>
 </header>
@@ -95,12 +98,20 @@ footer{background:var(--card);border-top:1px solid var(--line);padding:10px 14px
   <div class="row">
     <span class="lbl">方式</span>
     <select id="engine" aria-label="翻译方式">
-      <option value="gemini">1. Gemini 免费同传（自动分辨语言）</option>
+      <option value="gemini">1. Gemini 免费同传（自动分辨两种语言）</option>
       <option value="azure">2. 微软语音翻译（每月免费 5 小时）</option>
       <option value="browser">3. 浏览器识别 + 微软翻译（不限时长）</option>
     </select>
   </div>
   <p class="desc" id="engineDesc"></p>
+  <div class="row">
+    <span class="lbl">语言</span>
+    <div class="seg" role="group" aria-label="在哪两种语言之间翻" id="pairBox">
+      <button type="button" data-p="zh-pt" aria-pressed="true">中 ⇄ 葡</button>
+      <button type="button" data-p="zh-en" aria-pressed="false">中 ⇄ 英</button>
+      <button type="button" data-p="pt-en" aria-pressed="false">葡 ⇄ 英</button>
+    </div>
+  </div>
   <div class="row">
     <span class="lbl">输出</span>
     <div class="seg" role="group" aria-label="输出方式">
@@ -111,18 +122,17 @@ footer{background:var(--card);border-top:1px solid var(--line);padding:10px 14px
   <div class="row" id="voiceOpts" hidden>
     <label class="chk"><input type="checkbox" id="speakZh">播中文译文</label>
     <label class="chk"><input type="checkbox" id="speakPt">播葡语译文</label>
+    <label class="chk"><input type="checkbox" id="speakEn">播英语译文</label>
     <label class="chk"><input type="checkbox" id="headset">我戴着耳机</label>
   </div>
   <div class="langs" id="langBox" hidden>
-    <button type="button" data-l="zh" aria-pressed="false">中文</button>
-    <button type="button" data-l="pt" aria-pressed="false">Português</button>
   </div>
 </section>
 
 <main id="log" style="--fs:20px">
   <div class="empty" id="empty">
     <p><b>点下面的「开始」就能同传。</b></p>
-    <p>说中文会翻成葡语，说葡语会翻成中文。第一次用请先点右上角「设置」填好 Key。</p>
+    <p>先在上面选好在哪两种语言之间翻（中文、葡语、英语任选两种），说其中一种就翻成另一种。第一次用请先点右上角「设置」填好 Key。</p>
   </div>
   <div id="entries"></div>
   <div id="sumBox"></div>

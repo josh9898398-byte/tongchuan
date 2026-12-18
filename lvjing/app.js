@@ -1,0 +1,410 @@
+import { Engine } from './engine.js';
+import { analyze, resampleMask } from './analyze.js';
+import { FILTERS, ADJ_DEFAULT, adapt, describe } from './filters.js';
+
+const $ = s => document.querySelector(s);
+const PREVIEW_MAX = 2048, ANALYSIS_MAX = 512, MAX_AREA = 16_700_000;
+
+// 是否支持 Display P3 宽色域（iPhone 照片是 P3）
+window.__p3 = (() => { try { const c = document.createElement('canvas').getContext('2d', { colorSpace: 'display-p3' }); return c && c.getContextAttributes && c.getContextAttributes().colorSpace === 'display-p3'; } catch (e) { return false; } })();
+const ctx2d = (c, read) => c.getContext('2d', { ...(window.__p3 ? { colorSpace: 'display-p3' } : {}), ...(read ? { willReadFrequently: true } : {}) });
+const mkImageData = (data, w, h) => { try { return new ImageData(data, w, h, window.__p3 ? { colorSpace: 'display-p3' } : undefined); } catch (e) { return new ImageData(data, w, h); } };
+
+const state = {
+  file: null, fullW: 0, fullH: 0, prevW: 0, prevH: 0, prevPixels: null,
+  stats: null, filter: FILTERS.find(f => f.id === 'auto'), strength: 80, adaptive: true,
+  adj: { ...ADJ_DEFAULT }, region: { person: 100, sky: 100, bg: 100, skinKeep: null },
+  points: [], sel: -1, tab: 'filter', showMask: false, bypass: false, date: false, dateTouched: false, dateText: '',
+  personModel: null, notes: [],
+};
+
+const view = $('#view');
+let engine;
+try { engine = new Engine(view); } catch (e) { $('#empty').innerHTML = `<div class="big">这个浏览器打不开</div><div class="small">${e.message}<br>请用 iPhone 自带 Safari（iOS 15 以上）。</div>`; }
+
+// ---------- 通用滑块 ----------
+function slider(parent, { label, min, max, value, step = 1, fmt = v => v, onInput, def = 0 }) {
+  const el = document.createElement('div'); el.className = 'sl';
+  el.innerHTML = `<div class="top"><span class="lab">${label}</span><span class="val"></span></div><input type="range" min="${min}" max="${max}" step="${step}">`;
+  const inp = el.querySelector('input'), val = el.querySelector('.val');
+  const set = v => { inp.value = v; val.textContent = fmt(+v); };
+  set(value);
+  inp.addEventListener('input', () => { val.textContent = fmt(+inp.value); onInput(+inp.value); });
+  let last = 0;
+  el.querySelector('.lab').addEventListener('click', () => { const t = Date.now(); if (t - last < 350) { set(def); onInput(def); } last = t; });
+  parent.appendChild(el);
+  return { el, set };
+}
+const signed = v => (v > 0 ? '+' : '') + Math.round(v);
+
+// ---------- 读图 ----------
+async function decode(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    return img;
+  } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+}
+function drawScaled(img, w, h, read = true) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = ctx2d(c, read); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, w, h);
+  return c;
+}
+function fit(w, h, maxSide) { const s = Math.min(1, maxSide / Math.max(w, h)); return [Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s))]; }
+
+async function exifDate(file) {
+  try {
+    const buf = new Uint8Array(await file.slice(0, 256 * 1024).arrayBuffer());
+    let s = ''; for (let i = 0; i < buf.length; i++) s += buf[i] >= 32 && buf[i] < 127 ? String.fromCharCode(buf[i]) : ' ';
+    const m = s.match(/(20\d\d|19\d\d):(\d\d):(\d\d) \d\d:\d\d:\d\d/);
+    if (m) return [m[1], m[2], m[3]];
+  } catch (e) {}
+  const d = new Date(file.lastModified || Date.now());
+  return [String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')];
+}
+
+async function openFile(file) {
+  if (!engine) return;
+  busy(true, '读取照片…');
+  try {
+    const img = await decode(file);
+    state.file = file;
+    let W = img.naturalWidth, H = img.naturalHeight;
+    const lim = Math.min(engine.maxTex, 16384);
+    if (W * H > MAX_AREA) { const s = Math.sqrt(MAX_AREA / (W * H)); W = Math.floor(W * s); H = Math.floor(H * s); }
+    if (Math.max(W, H) > lim) { const s = lim / Math.max(W, H); W = Math.floor(W * s); H = Math.floor(H * s); }
+    state.fullW = W; state.fullH = H;
+    const [pw, ph] = fit(W, H, PREVIEW_MAX);
+    const pc = drawScaled(img, pw, ph);
+    state.prevW = pw; state.prevH = ph;
+    state.prevPixels = new Uint8Array(ctx2d(pc, true).getImageData(0, 0, pw, ph).data.buffer);
+    engine.setImage(state.prevPixels, pw, ph);
+    const [aw, ah] = fit(pw, ph, ANALYSIS_MAX);
+    state.analysisCanvas = drawScaled(pc, aw, ah);
+    const d = await exifDate(file);
+    state.dateText = `'${d[0].slice(2)} ${+d[1]} ${+d[2]}`;
+    state.points = []; state.sel = -1;
+    runAnalysis(null);
+    $('#empty').style.display = 'none'; $('#wrap').style.display = 'block'; $('#compareBtn').style.display = 'block';
+    $('#saveBtn').disabled = false;
+    layout(); buildStrip(); applyFilterDefaults(); refreshPanels(); render();
+    busy(false);
+    detectPerson(); // 后台加载人物识别，完成后自动更新
+  } catch (e) {
+    busy(false); alert('打不开这张照片：' + e.message);
+  }
+}
+
+function runAnalysis(personMask) {
+  const c = state.analysisCanvas, w = c.width, h = c.height;
+  const data = ctx2d(c, true).getImageData(0, 0, w, h).data;
+  const a = analyze(data, w, h, personMask);
+  state.stats = a.stats;
+  engine.setAnalysis(a);
+}
+
+// ---------- 人物识别（MediaPipe，本地运行）----------
+async function getSegmenter() {
+  if (state.personModel) return state.personModel;
+  const { FilesetResolver, ImageSegmenter } = await import('./lib/vision_bundle.js');
+  const base = new URL('./', location.href).href;
+  const fileset = await FilesetResolver.forVisionTasks(base + 'lib/wasm');
+  state.personModel = await ImageSegmenter.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: base + 'models/selfie_segmenter.tflite', delegate: 'CPU' },
+    runningMode: 'IMAGE', outputCategoryMask: false, outputConfidenceMasks: true,
+  });
+  return state.personModel;
+}
+async function detectPerson() {
+  const file = state.file;
+  setBadgeExtra('识别人物中…');
+  try {
+    const seg = await getSegmenter();
+    if (file !== state.file) return;
+    const c = state.analysisCanvas;
+    const res = seg.segment(c);
+    const m = res.confidenceMasks[res.confidenceMasks.length - 1];
+    const arr = m.getAsFloat32Array(); const mw = m.width, mh = m.height;
+    const person = resampleMask(arr, mw, mh, c.width, c.height);
+    res.close && res.close();
+    let sum = 0; for (let i = 0; i < person.length; i++) sum += person[i];
+    runAnalysis(sum / person.length > 0.01 ? person : null);
+    state.personOk = true;
+    setBadgeExtra('');
+    buildStrip(); refreshPanels(); render();
+  } catch (e) {
+    console.warn('person model', e);
+    state.personOk = false;
+    setBadgeExtra('人物识别没加载成功，先用颜色估算');
+    setTimeout(() => setBadgeExtra(''), 4000);
+  }
+}
+
+// ---------- 参数 ----------
+function uniforms(f = state.filter, strength = state.strength / 100, withUser = true) {
+  return adapt(f, state.stats, {
+    adaptive: state.adaptive, strength,
+    adj: withUser ? state.adj : ADJ_DEFAULT,
+    region: withUser ? state.region : null,
+  });
+}
+function pointsUniform() {
+  return state.points.map(p => ({ x: p.x, y: p.y, r: p.r, ev: p.ev, sat: p.sat, temp: p.temp }));
+}
+
+// ---------- 布局与渲染 ----------
+function layout() {
+  if (!state.prevW) return;
+  const st = $('#stage').getBoundingClientRect();
+  const availW = st.width - 16, availH = st.height - 16;
+  const s = Math.min(availW / state.prevW, availH / state.prevH);
+  const cw = Math.floor(state.prevW * s), ch = Math.floor(state.prevH * s);
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  view.style.width = cw + 'px'; view.style.height = ch + 'px';
+  const k = Math.min(1, PREVIEW_MAX / Math.max(cw * dpr, ch * dpr));
+  view.width = Math.round(cw * dpr * k); view.height = Math.round(ch * dpr * k);
+  state.cssW = cw; state.cssH = ch;
+  drawPoints(); drawDate();
+}
+let raf = 0;
+function render() {
+  if (raf) return;
+  raf = requestAnimationFrame(() => {
+    raf = 0;
+    if (!state.stats) return;
+    const { u, notes } = uniforms();
+    state.notes = notes;
+    engine.render(u, { bypass: state.bypass, showMask: state.showMask, points: pointsUniform() });
+    drawBadges();
+  });
+}
+
+let badgeExtra = '';
+function setBadgeExtra(t) { badgeExtra = t; drawBadges(); }
+function drawBadges() {
+  const b = $('#badges'); b.innerHTML = '';
+  const add = (t, cls) => { const s = document.createElement('span'); s.textContent = t; if (cls) s.className = cls; b.appendChild(s); };
+  if (state.bypass) { add('原图'); return; }
+  describe(state.stats).forEach(t => add(t));
+  if (state.adaptive && !state.filter.none && state.notes.length) add('已自动：' + state.notes.join(' · '), 'do');
+  if (!state.adaptive && !state.filter.none) add('固定模板（没有自适应）');
+  if (badgeExtra) add(badgeExtra);
+}
+
+// ---------- 滤镜条 ----------
+function buildStrip() {
+  const strip = $('#strip');
+  if (!strip.children.length) {
+    FILTERS.forEach(f => {
+      const it = document.createElement('div'); it.className = 'fItem'; it.dataset.id = f.id;
+      it.innerHTML = `<canvas width="136" height="136"></canvas><div>${f.name}</div>`;
+      it.addEventListener('click', () => selectFilter(f));
+      strip.appendChild(it);
+    });
+  }
+  if (!state.stats) return;
+  const T = 136, w = state.prevW, h = state.prevH;
+  const crop = w > h ? [(1 - h / w) / 2, 0, h / w, 1] : [0, (1 - w / h) / 2, 1, w / h];
+  [...strip.children].forEach(it => {
+    const f = FILTERS.find(x => x.id === it.dataset.id);
+    const { u } = uniforms(f, 0.8, false);
+    const px = engine.renderPixels(u, T, T, { crop, fullW: state.fullW, fullH: state.fullH });
+    it.querySelector('canvas').getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer), T, T), 0, 0);
+    it.classList.toggle('on', f === state.filter);
+  });
+}
+function selectFilter(f) {
+  state.filter = f;
+  state.region.skinKeep = null;
+  applyFilterDefaults();
+  [...$('#strip').children].forEach(it => it.classList.toggle('on', it.dataset.id === f.id));
+  refreshPanels(); render();
+}
+function applyFilterDefaults() {
+  if (!state.dateTouched) { state.date = !!state.filter.date; $('#dateToggle').checked = state.date; drawDate(); }
+}
+
+// ---------- 面板 ----------
+let strengthSl;
+function buildPanels() {
+  strengthSl = slider($('#strengthSlot'), { label: '滤镜强度', min: 0, max: 100, value: state.strength, def: 80, fmt: v => v + '%', onInput: v => { state.strength = v; render(); } });
+  $('#adaptiveToggle').addEventListener('change', e => { state.adaptive = e.target.checked; buildStrip(); render(); });
+
+  const A = [
+    ['exposure', '曝光'], ['contrast', '对比度'], ['highlights', '高光'], ['shadows', '阴影'], ['temp', '色温'], ['tint', '色调（绿↔粉）'],
+    ['sat', '饱和度'], ['clarity', '清晰度'], ['grain', '颗粒', 0, 100], ['vignette', '暗角'], ['soft', '柔光', 0, 100],
+  ];
+  const list = $('#adjustList');
+  const resetRow = document.createElement('div'); resetRow.className = 'btnRow';
+  resetRow.innerHTML = '<button class="pill" id="resetAdj">全部还原</button><span class="small">双击名字可单独还原</span>';
+  list.appendChild(resetRow);
+  state.adjSl = {};
+  A.forEach(([k, label, min = -100, max = 100]) => {
+    state.adjSl[k] = slider(list, { label, min, max, value: state.adj[k], fmt: signed, onInput: v => { state.adj[k] = v; render(); } });
+  });
+  $('#resetAdj').addEventListener('click', () => { state.adj = { ...ADJ_DEFAULT }; Object.entries(state.adjSl).forEach(([k, s]) => s.set(0)); render(); });
+
+  const R = $('#regionList');
+  state.regSl = {
+    skinKeep: slider(R, { label: '皮肤保持原色（越高越自然）', min: 0, max: 100, value: 55, def: 55, fmt: v => v + '%', onInput: v => { state.region.skinKeep = v; render(); } }),
+    person: slider(R, { label: '人物上的滤镜强度', min: 0, max: 150, value: 100, def: 100, fmt: v => v + '%', onInput: v => { state.region.person = v; render(); } }),
+    sky: slider(R, { label: '天空上的滤镜强度', min: 0, max: 150, value: 100, def: 100, fmt: v => v + '%', onInput: v => { state.region.sky = v; render(); } }),
+    bg: slider(R, { label: '背景上的滤镜强度', min: 0, max: 150, value: 100, def: 100, fmt: v => v + '%', onInput: v => { state.region.bg = v; render(); } }),
+  };
+  $('#maskToggle').addEventListener('change', e => { state.showMask = e.target.checked; render(); });
+  $('#dateToggle').addEventListener('change', e => { state.date = e.target.checked; state.dateTouched = true; drawDate(); });
+}
+function refreshPanels() {
+  const f = state.filter;
+  const keep = state.region.skinKeep ?? Math.round((f.bw ? 0 : f.skinKeep) * 100);
+  state.regSl.skinKeep.set(keep);
+  const s = state.stats;
+  if (s) {
+    const person = s.personFrac > 0.04 ? (s.hasPersonModel ? '已识别（智能识别）' : '已识别') : (s.skinFrac > 0.02 ? '只找到皮肤（按颜色）' : '没有识别到');
+    $('#regionInfo').innerHTML = `人物：${person}　天空：${s.skyFrac > 0.03 ? '已识别' : '没有识别到'}<br>打开「显示识别区域」可以看：红=皮肤 绿=人物 黄=天空`;
+  }
+  buildLocalPanel();
+}
+
+// ---------- 局部调整点 ----------
+function buildLocalPanel() {
+  const L = $('#localList'); L.innerHTML = '';
+  const p = state.points[state.sel];
+  if (!p) {
+    if (state.points.length) {
+      const r = document.createElement('div'); r.className = 'btnRow';
+      r.innerHTML = '<button class="pill" id="clearPts">清除全部调整点</button>'; L.appendChild(r);
+      $('#clearPts').onclick = () => { state.points = []; state.sel = -1; drawPoints(); buildLocalPanel(); render(); };
+    }
+    return;
+  }
+  const r = document.createElement('div'); r.className = 'btnRow';
+  r.innerHTML = `<span class="small">调整点 ${state.sel + 1}</span><button class="pill" id="delPt">删除这个点</button>`; L.appendChild(r);
+  $('#delPt').onclick = () => { state.points.splice(state.sel, 1); state.sel = -1; drawPoints(); buildLocalPanel(); render(); };
+  slider(L, { label: '范围大小', min: 5, max: 80, value: Math.round(p.r * 100), def: 25, fmt: v => v, onInput: v => { p.r = v / 100; drawPoints(); render(); } });
+  slider(L, { label: '亮度', min: -100, max: 100, value: Math.round(p.ev / 1.5 * 100), fmt: signed, onInput: v => { p.ev = v / 100 * 1.5; render(); } });
+  slider(L, { label: '饱和度', min: -100, max: 100, value: Math.round(p.sat * 100), fmt: signed, onInput: v => { p.sat = v / 100; render(); } });
+  slider(L, { label: '色温（冷↔暖）', min: -100, max: 100, value: Math.round(p.temp * 100), fmt: signed, onInput: v => { p.temp = v / 100; render(); } });
+}
+function drawPoints() {
+  const box = $('#points'); box.innerHTML = '';
+  if (state.tab !== 'local') return;
+  const short = Math.min(state.cssW, state.cssH);
+  state.points.forEach((p, i) => {
+    const d = document.createElement('div'); d.className = 'pt' + (i === state.sel ? ' sel' : '');
+    d.style.left = p.x * state.cssW + 'px'; d.style.top = p.y * state.cssH + 'px'; box.appendChild(d);
+    if (i === state.sel) {
+      const r = document.createElement('div'); r.className = 'ring'; const R = p.r * short;
+      r.style.left = (p.x * state.cssW - R) + 'px'; r.style.top = (p.y * state.cssH - R) + 'px'; r.style.width = r.style.height = 2 * R + 'px';
+      box.appendChild(r);
+    }
+  });
+}
+function drawDate() {
+  const el = $('#dateStamp');
+  if (!state.date || !state.cssW) { el.style.display = 'none'; return; }
+  const short = Math.min(state.cssW, state.cssH);
+  el.textContent = state.dateText; el.style.display = 'block';
+  el.style.fontSize = short * 0.045 + 'px';
+  el.style.right = state.cssW * 0.04 + 'px'; el.style.bottom = state.cssH * 0.04 + 'px';
+}
+
+// ---------- 手势 ----------
+let drag = null, holdTimer = 0;
+view.addEventListener('pointerdown', e => {
+  if (!state.stats) return;
+  const r = view.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  if (state.tab === 'local') {
+    const hit = state.points.findIndex(p => Math.hypot((p.x - x) * r.width, (p.y - y) * r.height) < 24);
+    if (hit >= 0) state.sel = hit;
+    else if (state.points.length < 4) { state.points.push({ x, y, r: 0.25, ev: 0.4, sat: 0, temp: 0 }); state.sel = state.points.length - 1; }
+    else { state.sel = -1; }
+    drag = state.sel >= 0 ? { i: state.sel } : null;
+    view.setPointerCapture(e.pointerId);
+    drawPoints(); buildLocalPanel(); render();
+  } else {
+    holdTimer = setTimeout(() => { state.bypass = true; render(); }, 180);
+  }
+});
+view.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const r = view.getBoundingClientRect();
+  const p = state.points[drag.i]; p.x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); p.y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+  drawPoints(); render();
+});
+const endPress = () => { drag = null; clearTimeout(holdTimer); if (state.bypass) { state.bypass = false; render(); } };
+view.addEventListener('pointerup', endPress); view.addEventListener('pointercancel', endPress);
+const cmp = $('#compareBtn');
+cmp.addEventListener('pointerdown', e => { e.preventDefault(); state.bypass = true; render(); });
+['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => cmp.addEventListener(ev, () => { state.bypass = false; render(); }));
+cmp.addEventListener('contextmenu', e => e.preventDefault());
+
+document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => {
+  state.tab = b.dataset.tab;
+  document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.dataset.pane === state.tab));
+  drawPoints();
+}));
+document.querySelector('.pane[data-pane=filter]').classList.add('on');
+
+$('#openBtn').addEventListener('click', () => $('#fileInput').click());
+$('#fileInput').addEventListener('change', e => { const f = e.target.files[0]; if (f) openFile(f); e.target.value = ''; });
+window.addEventListener('resize', () => { layout(); render(); });
+
+function busy(on, t = '处理中…') { const b = $('#busy'); b.textContent = t; b.style.display = on ? 'flex' : 'none'; }
+
+// ---------- 导出全尺寸 ----------
+let exported = null;
+async function exportImage() {
+  busy(true, '正在生成原尺寸照片…');
+  await new Promise(r => setTimeout(r, 30));
+  try {
+    const img = await decode(state.file);
+    const W = state.fullW, H = state.fullH;
+    let c = drawScaled(img, W, H);
+    let px = new Uint8Array(ctx2d(c, true).getImageData(0, 0, W, H).data.buffer);
+    c.width = c.height = 1; c = null;
+    engine.setImage(px, W, H); px = null;
+    const { u } = uniforms();
+    const out = engine.renderPixels(u, W, H, { fullW: W, fullH: H, points: pointsUniform() });
+    engine.setImage(state.prevPixels, state.prevW, state.prevH);
+    const oc = document.createElement('canvas'); oc.width = W; oc.height = H;
+    const ox = ctx2d(oc, false);
+    ox.putImageData(mkImageData(new Uint8ClampedArray(out.buffer), W, H), 0, 0);
+    if (state.date) {
+      const short = Math.min(W, H), fs = Math.round(short * 0.045);
+      ox.font = `bold ${fs}px "Courier New", monospace`; ox.textAlign = 'right'; ox.textBaseline = 'bottom';
+      ox.shadowColor = 'rgba(255,110,20,0.9)'; ox.shadowBlur = fs * 0.25; ox.fillStyle = '#ff9a2e';
+      ox.fillText(state.dateText, W - W * 0.04, H - H * 0.04);
+    }
+    const blob = await new Promise(r => oc.toBlob(r, 'image/jpeg', 0.95));
+    oc.width = oc.height = 1;
+    if (!blob) throw new Error('生成图片失败（可能照片太大）');
+    const name = (state.file.name || 'photo').replace(/\.[^.]+$/, '') + '_' + state.filter.name.replace(/\s/g, '') + '.jpg';
+    exported = new File([blob], name, { type: 'image/jpeg' });
+    const url = URL.createObjectURL(blob);
+    $('#resultImg').src = url;
+    $('#sheet').classList.remove('hidden');
+  } catch (e) {
+    engine.setImage(state.prevPixels, state.prevW, state.prevH);
+    alert('保存失败：' + e.message);
+  } finally { busy(false); render(); }
+}
+$('#saveBtn').addEventListener('click', exportImage);
+$('#shareBtn').addEventListener('click', async () => {
+  if (!exported) return;
+  if (navigator.canShare && navigator.canShare({ files: [exported] })) {
+    try { await navigator.share({ files: [exported] }); } catch (e) { /* 用户取消 */ }
+  } else {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(exported); a.download = exported.name; a.click();
+  }
+});
+$('#closeSheet').addEventListener('click', () => { $('#sheet').classList.add('hidden'); });
+
+buildPanels();
+buildStrip();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// 测试用接口
+window.__app = { state, openFile, selectFilter, FILTERS, exportImage, engine, uniforms, render, detectPerson };

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="自适应滤镜">
+<meta name="theme-color" content="#0e0e10">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+<title>自适应滤镜</title>
+</head>
+<body>
+<header>
+  <button id="openBtn" class="pill">选照片</button>
+  <div class="title">自适应滤镜</div>
+  <button id="saveBtn" class="pill accent" disabled>保存</button>
+</header>
+
+<main id="stage">
+  <div id="empty">
+    <div class="big">点左上角「选照片」开始</div>
+    <div class="small">滤镜会先看懂这张照片的亮度、色偏、明暗和人物，再自动调好参数。<br>照片只在手机上处理，不会上传。</div>
+  </div>
+  <div id="wrap">
+    <canvas id="view"></canvas>
+    <div id="points"></div>
+    <div id="dateStamp"></div>
+  </div>
+  <div id="badges"></div>
+  <button id="compareBtn" class="pill ghost">按住看原图</button>
+  <div id="busy">处理中…</div>
+</main>
+
+<section id="panel">
+  <div class="pane" data-pane="filter">
+    <div id="strip"></div>
+    <div class="row">
+      <div id="strengthSlot" class="grow"></div>
+      <label class="switch"><input type="checkbox" id="adaptiveToggle" checked><span>自适应</span></label>
+    </div>
+  </div>
+  <div class="pane" data-pane="adjust"><div id="adjustList" class="list"></div></div>
+  <div class="pane" data-pane="region">
+    <div id="regionInfo" class="info"></div>
+    <div id="regionList" class="list"></div>
+    <div class="row"><label class="switch"><input type="checkbox" id="maskToggle"><span>显示识别区域</span></label>
+      <label class="switch"><input type="checkbox" id="dateToggle"><span>日期印</span></label></div>
+  </div>
+  <div class="pane" data-pane="local">
+    <div id="localInfo" class="info">在照片上点一下，放一个调整点（最多 4 个），拖动可以移动。</div>
+    <div id="localList" class="list"></div>
+  </div>
+  <nav id="tabs">
+    <button data-tab="filter" class="on">滤镜</button>
+    <button data-tab="adjust">调节</button>
+    <button data-tab="region">分区</button>
+    <button data-tab="local">局部</button>
+  </nav>
+</section>
+
+<input type="file" id="fileInput" accept="image/*" hidden>
+
+<div id="sheet" class="hidden">
+  <div class="sheetBox">
+    <img id="resultImg" alt="">
+    <div class="small">点下面按钮，在弹出的菜单里选「存储图像」就进相册了。<br>也可以长按上面的图片 →「添加到照片」。</div>
+    <button id="shareBtn" class="pill accent wide">保存到相册 / 分享</button>
+    <button id="closeSheet" class="pill wide">返回继续修</button>
+  </div>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

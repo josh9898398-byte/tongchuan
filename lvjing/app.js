@@ -236,15 +236,10 @@ function itemFor(f) {
   if (items.has(f.id)) return items.get(f.id);
   const it = document.createElement('div'); it.className = 'fItem'; it.dataset.id = f.id;
   it.innerHTML = `<div class="tw"><canvas width="136" height="136"></canvas><b class="recTag">荐</b></div><div class="nm">${f.name}</div>`;
-  // 点一下选滤镜；长按把它放到最前面
-  let timer = 0, sx = 0, sy = 0, longDone = false;
-  it.addEventListener('pointerdown', e => { longDone = false; sx = e.clientX; sy = e.clientY;
-    if (f.none) return;
-    timer = setTimeout(() => { longDone = true; moveFilter(f.id, 0); toast(`已把「${f.name}」放到最前面`); buildStrip(); }, 550); });
-  it.addEventListener('pointermove', e => { if (Math.hypot(e.clientX - sx, e.clientY - sy) > 10) clearTimeout(timer); });
-  ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => it.addEventListener(ev, () => clearTimeout(timer)));
-  it.addEventListener('click', () => { if (!longDone) selectFilter(f); });
+  // 点一下选滤镜；按住半秒浮起，左右拖动换位置
+  it.addEventListener('click', e => { if (dragJustEnded) { e.preventDefault(); return; } selectFilter(f); });
   it.addEventListener('contextmenu', e => e.preventDefault());
+  holdToDrag(it, () => startStripDrag(it));
   items.set(f.id, it);
   return it;
 }
@@ -287,6 +282,115 @@ function buildCats() {
 let toastT = 0;
 function toast(t) { const el = $('#toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => { el.style.display = 'none'; }, 1800); }
 
+// ---------- 拖动换位置（手指和鼠标都能用）----------
+// 滤镜条：按住约半秒不动 → 浮起，然后左右拖；还没到半秒就移动手指 → 当作正常左右滑动
+let dragJustEnded = false, lastTouch = 0;
+function holdToDrag(el, onStart) {
+  let timer = 0, sx = 0, sy = 0, armed = false;
+  const cancel = () => { clearTimeout(timer); armed = false; };
+  el.addEventListener('touchstart', e => {
+    lastTouch = Date.now(); if (rd || e.touches.length > 1) return;
+    const t = e.touches[0]; sx = t.clientX; sy = t.clientY; armed = true;
+    timer = setTimeout(() => { if (armed) { armed = false; onStart(); dragMove(sx, sy); } }, 450);
+  }, { passive: true });
+  el.addEventListener('touchmove', e => {
+    const t = e.touches[0];
+    if (rd) { e.preventDefault(); dragMove(t.clientX, t.clientY); return; }
+    if (armed && Math.hypot(t.clientX - sx, t.clientY - sy) > 8) cancel();
+  }, { passive: false });
+  el.addEventListener('touchend', e => { cancel(); if (rd) { e.preventDefault(); dragEnd(); } });
+  el.addEventListener('touchcancel', () => { cancel(); if (rd) dragEnd(); });
+  el.addEventListener('mousedown', e => {
+    if (Date.now() - lastTouch < 800 || e.button !== 0) return;
+    sx = e.clientX; sy = e.clientY; armed = true;
+    const mm = ev => { if (rd) dragMove(ev.clientX, ev.clientY); else if (armed && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 8) cancel(); };
+    const mu = () => { cancel(); window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu); if (rd) dragEnd(); };
+    window.addEventListener('mousemove', mm); window.addEventListener('mouseup', mu);
+    timer = setTimeout(() => { if (armed) { armed = false; onStart(); dragMove(sx, sy); } }, 450);
+  });
+}
+// 排序列表：按住右边的把手直接拖
+function handleDrag(h, row) {
+  h.addEventListener('touchstart', e => { lastTouch = Date.now(); e.preventDefault(); startListDrag(row); dragMove(e.touches[0].clientX, e.touches[0].clientY); }, { passive: false });
+  h.addEventListener('touchmove', e => { if (rd) { e.preventDefault(); dragMove(e.touches[0].clientX, e.touches[0].clientY); } }, { passive: false });
+  h.addEventListener('touchend', () => { if (rd) dragEnd(); });
+  h.addEventListener('touchcancel', () => { if (rd) dragEnd(); });
+  h.addEventListener('mousedown', e => {
+    if (Date.now() - lastTouch < 800 || e.button !== 0) return;
+    e.preventDefault(); startListDrag(row); dragMove(e.clientX, e.clientY);
+    const mm = ev => dragMove(ev.clientX, ev.clientY);
+    const mu = () => { window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu); dragEnd(); };
+    window.addEventListener('mousemove', mm); window.addEventListener('mouseup', mu);
+  });
+}
+
+let rd = null;
+// 滤镜条里能拖的：原图、推荐的、分类里固定的「智能」不能拖
+function stripMovable(el) {
+  if (!el) return false;
+  if (el.classList.contains('rec') || el.dataset.id === 'none') return false;
+  if (state.cat !== 'all' && el.dataset.id === 'auto') return false;
+  return true;
+}
+function startStripDrag(el) {
+  if (!stripMovable(el)) { toast(el.dataset.id === 'none' ? '原图固定在最前面' : '这里是自动推荐的，要拖就去后面找它'); return; }
+  const strip = $('#strip');
+  rd = { el, box: strip, axis: 'x', list: () => [...strip.children].filter(stripMovable), x: 0, y: 0, raf: 0 };
+  el.classList.add('lifted'); strip.classList.add('dragging');
+  if (navigator.vibrate) navigator.vibrate(15);
+  autoScroll();
+}
+function startListDrag(row) {
+  const L = $('#sortList');
+  rd = { el: row, box: L, axis: 'y', list: () => [...L.children], x: 0, y: 0, raf: 0 };
+  row.classList.add('lifted'); L.classList.add('dragging');
+  autoScroll();
+}
+function dragMove(x, y) {
+  if (!rd) return; rd.x = x; rd.y = y; placeAt();
+}
+// 手指经过别的滤镜一半的位置，就把浮起的那个挪过去
+function placeAt() {
+  const { el, axis } = rd, p = axis === 'x' ? rd.x : rd.y;
+  const others = rd.list().filter(o => o !== el);
+  let before = null;
+  for (const o of others) {
+    const r = o.getBoundingClientRect(), mid = axis === 'x' ? r.left + r.width / 2 : r.top + r.height / 2;
+    if (p < mid) { before = o; break; }
+  }
+  if (before) { if (el.nextElementSibling !== before) before.before(el); }
+  else { const last = others[others.length - 1]; if (last && last.nextElementSibling !== el) last.after(el); }
+}
+// 拖到边上时自动滚动
+function autoScroll() {
+  if (!rd) return;
+  const r = rd.box.getBoundingClientRect(), edge = 44;
+  const p = rd.axis === 'x' ? rd.x : rd.y, a = rd.axis === 'x' ? r.left : r.top, b = rd.axis === 'x' ? r.right : r.bottom;
+  let v = 0;
+  if (p && p < a + edge) v = -Math.ceil((a + edge - p) / 4);
+  else if (p && p > b - edge) v = Math.ceil((p - (b - edge)) / 4);
+  if (v) { if (rd.axis === 'x') rd.box.scrollLeft += v; else rd.box.scrollTop += v; placeAt(); }
+  rd.raf = requestAnimationFrame(autoScroll);
+}
+function dragEnd() {
+  if (!rd) return;
+  const { el, box, axis } = rd; cancelAnimationFrame(rd.raf); rd = null;
+  el.classList.remove('lifted'); box.classList.remove('dragging');
+  dragJustEnded = true; setTimeout(() => { dragJustEnded = false; }, 350);
+  const id = el.dataset.id;
+  if (axis === 'y') {
+    state.order = [...box.children].map(r => r.dataset.id); saveOrder(); buildSortList(); buildStrip();
+    return;
+  }
+  // 滤镜条：按松手后旁边是谁，放进总顺序（分类里拖也会改总顺序）
+  const seq = [...box.children].filter(stripMovable).map(e => e.dataset.id);
+  const k = seq.indexOf(id), o = state.order.filter(x => x !== id);
+  if (seq[k + 1]) o.splice(o.indexOf(seq[k + 1]), 0, id);
+  else if (seq[k - 1]) o.splice(o.indexOf(seq[k - 1]) + 1, 0, id);
+  else o.push(id);
+  state.order = o; saveOrder(); buildStrip();
+}
+
 // ---------- 排序页 ----------
 function openSort() { buildSortList(); $('#sortSheet').classList.remove('hidden'); }
 function buildSortList() {
@@ -299,8 +403,12 @@ function buildSortList() {
     const c = document.createElement('canvas'); c.width = c.height = 68;
     if (src && state.stats) c.getContext('2d').drawImage(src, 0, 0, 68, 68);
     const nm = document.createElement('div'); nm.className = 'sName'; nm.textContent = `${i + 1}. ${f.name}`;
-    const mk = (t, fn, dis) => { const b = document.createElement('button'); b.className = 'pill'; b.textContent = t; b.disabled = dis; b.onclick = () => { fn(); buildSortList(); buildStrip(); }; return b; };
-    row.append(c, nm, mk('置顶', () => moveFilter(id, 0), i === 0), mk('↑', () => moveFilter(id, i - 1), i === 0), mk('↓', () => moveFilter(id, i + 1), i === state.order.length - 1));
+    row.dataset.id = id;
+    const top = document.createElement('button'); top.className = 'pill'; top.textContent = '置顶'; top.disabled = i === 0;
+    top.onclick = () => { moveFilter(id, 0); buildSortList(); buildStrip(); };
+    const h = document.createElement('div'); h.className = 'handle'; h.innerHTML = '<span></span><span></span><span></span>';
+    row.append(c, nm, top, h);
+    handleDrag(h, row);
     L.appendChild(row);
   });
 }

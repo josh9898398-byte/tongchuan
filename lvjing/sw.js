@@ -1,5 +1,5 @@
 // 离线缓存：第一次打开后，没网也能用（包括人物识别模型）
-const V = 'zsy-filter-v3';
+const V = 'zsy-filter-v4';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'engine.js', 'analyze.js', 'filters.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
   'lib/vision_bundle.js', 'lib/wasm/vision_wasm_internal.js', 'lib/wasm/vision_wasm_internal.wasm', 'models/selfie_segmenter.tflite', 'models/face_detector.tflite'];

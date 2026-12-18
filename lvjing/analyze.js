@@ -74,9 +74,11 @@ export function resampleMask(src, sw, sh, w, h) {
   return out;
 }
 
-// data: RGBA Uint8 (分析图，长边约 512)；person: Float32 或 null
+// data: RGBA Uint8 (分析图，长边约 512)；person: Float32 / null（没跑人物识别）/ false（识别过，照片里没有人脸）
+const PERSON_MIN_SKIN = 0.05;
 export function analyze(data, w, h, person) {
   const n = w * h;
+  const noFace = person === false; if (noFace) person = null;
   const R = new Float32Array(n), G = new Float32Array(n), B = new Float32Array(n), L = new Float32Array(n), Lg = new Float32Array(n);
   const logL = new Float32Array(n);
   for (let i = 0; i < n; i++) {
@@ -89,6 +91,7 @@ export function analyze(data, w, h, person) {
 
   // ---- 皮肤（颜色模型 × 人物区域）----
   let skin = new Float32Array(n);
+  let skinInP = 0, pSum0 = 0;
   for (let i = 0; i < n; i++) {
     const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
     const Y = 0.299 * r + 0.587 * g + 0.114 * b;
@@ -98,8 +101,14 @@ export function analyze(data, w, h, person) {
     let s = Math.exp(-0.5 * d);
     if (!(r > g && g >= b * 0.9) || Y < 35 || Y > 250) s *= 0.15;
     s = s > 0.25 ? Math.min(1, s * 1.4) : s * 0.4;
-    skin[i] = person ? s * Math.min(1, person[i] * 1.3) : s * 0.7;
+    if (person) { skinInP += s * person[i]; pSum0 += person[i]; }
+    skin[i] = s;
   }
+  // 人物模型偶尔会把杯子、树、食物、雕像认成人：人物区域里几乎没有皮肤颜色时，不当人像处理
+  const skinInPerson = pSum0 > 0 ? skinInP / pSum0 : 0;
+  if (person && skinInPerson < PERSON_MIN_SKIN) person = null;
+  // 确认没有人脸时不找皮肤（否则粉色天空、橙色沙发、食物会被当成皮肤）
+  for (let i = 0; i < n; i++) skin[i] = noFace ? 0 : person ? skin[i] * Math.min(1, person[i] * 1.3) : skin[i] * 0.7;
   skin = boxBlur(skin, w, h, 1);
 
   // ---- 天空（亮、偏蓝或灰白、平滑、和顶部相连）----
@@ -230,8 +239,13 @@ export function analyze(data, w, h, person) {
     skyLg: skyW > 1 ? skyLg / skyW : 0,
     cornerRatio: centerN && cornerN ? (cornerSum / cornerN) / (centerSum / centerN + 1e-4) : 1,
     hasPersonModel: !!person,
+    skinInPerson,
+    neutralFrac: ncount / n,
   };
-  stats.isNight = stats.p50 < 0.2 && stats.p99 > 0.75;
+  // 夜景：整体很暗又有亮灯。画面里有一大片亮天空的是白天的逆光/剪影，不算夜景
+  stats.isNight = stats.p50 < 0.2 && stats.p99 > 0.75 && !(stats.skyFrac > 0.05 && stats.skyLg > 0.7);
+  // 暗调：大面积纯黑（剪影、展柜、暗角落），多半是故意的，不该大幅提亮
+  stats.lowKey = stats.dark > 0.25 || stats.p50 < 0.12;
 
   const mask = new Uint8Array(n * 4);
   for (let i = 0; i < n; i++) {
@@ -244,3 +258,37 @@ export function analyze(data, w, h, person) {
 }
 
 function clamp01(a) { for (let i = 0; i < a.length; i++) a[i] = a[i] < 0 ? 0 : a[i] > 1 ? 1 : a[i]; return a; }
+
+// ---------- 人脸计数：整图 + 3x3 重叠切块（找远处、合影里的小脸） ----------
+// detector：MediaPipe FaceDetector（full-range 模型，minDetectionConfidence 0.6）
+export function countFaces(detector, img, W, H) {
+  const boxes = [];
+  const add = (dets, ox, oy, sx, sy, minScore) => {
+    for (const d of dets) {
+      if (d.categories[0].score < minScore) continue;
+      const b = d.boundingBox;
+      const r = { x: ox + b.originX * sx, y: oy + b.originY * sy, w: b.width * sx, h: b.height * sy };
+      if (!boxes.some(q => iou(q, r) > 0.3)) boxes.push(r);
+    }
+  };
+  const c = document.createElement('canvas'); const g = c.getContext('2d');
+  const run = (sx, sy, sw, sh, side) => {
+    const s = Math.min(1, side / Math.max(sw, sh));
+    c.width = Math.round(sw * s); c.height = Math.round(sh * s);
+    g.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    return { dets: detector.detect(c).detections, k: 1 / s };
+  };
+  let r = run(0, 0, W, H, 1024); add(r.dets, 0, 0, r.k, r.k, 0.6);
+  if (boxes.length < 2) { // 没找到或只有一张：再切块找小脸，门槛更高防误判
+    const tw = W / 2, th = H / 2;
+    for (let iy = 0; iy < 3; iy++) for (let ix = 0; ix < 3; ix++) {
+      r = run(ix * tw / 2, iy * th / 2, tw, th, 512); add(r.dets, ix * tw / 2, iy * th / 2, r.k, r.k, 0.7);
+    }
+  }
+  return boxes.length;
+}
+function iou(a, b) {
+  const x = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+  const y = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  const i = x * y; return i / (a.w * a.h + b.w * b.h - i || 1);
+}

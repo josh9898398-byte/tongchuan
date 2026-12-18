@@ -1,5 +1,5 @@
 import { Engine } from './engine.js';
-import { analyze, resampleMask } from './analyze.js';
+import { analyze, resampleMask, countFaces } from './analyze.js';
 import { FILTERS, ADJ_DEFAULT, adapt, describe } from './filters.js';
 
 const $ = s => document.querySelector(s);
@@ -81,6 +81,7 @@ async function openFile(file) {
     engine.setImage(state.prevPixels, pw, ph);
     const [aw, ah] = fit(pw, ph, ANALYSIS_MAX);
     state.analysisCanvas = drawScaled(pc, aw, ah);
+    state.faceSrc = pc;
     const d = await exifDate(file);
     state.dateText = `'${d[0].slice(2)} ${+d[1]} ${+d[2]}`;
     state.points = []; state.sel = -1;
@@ -115,12 +116,27 @@ async function getSegmenter() {
   });
   return state.personModel;
 }
+// 人脸检测：人物模型会把杯子、树、食物、雕像当成人，所以只有找到人脸才按人像处理
+async function getFaceDetector() {
+  if (state.faceModel) return state.faceModel;
+  const { FilesetResolver, FaceDetector } = await import('./lib/vision_bundle.js');
+  const base = new URL('./', location.href).href;
+  const fileset = await FilesetResolver.forVisionTasks(base + 'lib/wasm');
+  state.faceModel = await FaceDetector.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: base + 'models/face_detector.tflite', delegate: 'CPU' },
+    runningMode: 'IMAGE', minDetectionConfidence: 0.6,
+  });
+  return state.faceModel;
+}
 async function detectPerson() {
   const file = state.file;
   setBadgeExtra('识别人物中…');
   try {
     const seg = await getSegmenter();
     if (file !== state.file) return;
+    let hasFace = true;
+    try { const fd = await getFaceDetector(); if (file !== state.file) return; state.faces = countFaces(fd, state.faceSrc, state.faceSrc.width, state.faceSrc.height); hasFace = state.faces > 0; }
+    catch (e) { console.warn('face model', e); }
     const c = state.analysisCanvas;
     const res = seg.segment(c);
     const m = res.confidenceMasks[res.confidenceMasks.length - 1];
@@ -128,7 +144,7 @@ async function detectPerson() {
     const person = resampleMask(arr, mw, mh, c.width, c.height);
     res.close && res.close();
     let sum = 0; for (let i = 0; i < person.length; i++) sum += person[i];
-    runAnalysis(sum / person.length > 0.01 ? person : null);
+    runAnalysis(!hasFace ? false : sum / person.length > 0.01 ? person : null);
     state.personOk = true;
     setBadgeExtra('');
     buildStrip(); refreshPanels(); render();

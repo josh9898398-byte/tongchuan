@@ -77,53 +77,76 @@ export function adapt(f, s, opts) {
       // 1) 曝光：先判断原片是欠曝、过曝还是正常。正常的照片几乎不动，只修真正有问题的
       const evKey = Math.log2(linOf(0.46) / Math.pow(2, s.keyLog));
       const evHi = Math.log2(linOf(0.94) / linOf(Math.max(s.p97, 0.02))); // 亮部离过曝还有几档
+      const lowKey = s.isNight || s.lowKey;                                // 夜景、剪影、展柜：暗是故意的
+      const dusk = s.castRB < -0.3 && s.keyG < 0.3 && s.skyFrac > 0.03;     // 偏蓝、偏暗、有天空：傍晚、蓝调
       let ev;
-      if (s.isNight) ev = clamp(evHi * 0.3, 0, 0.45);
-      else if (s.p97 < 0.8) ev = clamp(Math.min(Math.max(evKey * 0.8, evHi * 0.7), evHi + 0.3), 0, 2);   // 欠曝
+      if (lowKey) ev = clamp(evHi * 0.3, 0, 0.3);
+      else if (s.p97 < 0.8) {
+        // 没有亮部：可能是拍暗了，也可能是雾天、夕阳、粉色天空这种本来就没有白色的氛围光。
+        // 整张照片带明显颜色（偏暖/偏蓝）且中间调不暗 → 当作氛围，基本不动；偏蓝偏暗 → 傍晚，少提
+        const tinted = Math.abs(s.castRB) > 0.35;
+        ev = clamp(Math.min(Math.max(evKey * 0.8, evHi * 0.5), evHi * 0.7 + 0.2), 0, 1.4);
+        if (tinted && s.keyG > 0.3) ev = Math.min(ev, 0.2);
+        if (dusk) ev = Math.min(ev, 0.5);
+      }
       else if (s.clip > 0.08 || s.p50 > 0.78) ev = clamp(evKey * 0.5, -1, 0);                             // 过曝
       else ev = clamp(Math.min(evKey * 0.2, Math.max(evHi, 0) + 0.2), -0.3, 0.3);                         // 正常
       // 再加上滤镜本身想要的明暗（日系更亮、夜景更暗），亮部没余量时少加
       let evIntent = Math.log2(linOf(f.mid) / linOf(0.46)) * 0.8;
       if (evIntent > 0) evIntent *= clamp(evHi / 0.6, 0.35, 1);
-      ev = clamp(ev + evIntent, -1.2, 2.2);
+      ev = clamp(ev + evIntent, -1.2, 1.6);
       u.ev = ev * k;
       if (Math.abs(ev) > 0.15) notes.push(`亮度 ${ev > 0 ? '+' : ''}${ev.toFixed(1)}`);
 
-      // 2) 局部明暗：只动真正的暗部和快要过曝的亮部，中间调不碰
+      // 2) 局部明暗：只动真正的暗部和快要过曝的亮部，中间调不碰；暗调/剪影/大反差照片只轻提
       const p05lin = linOf(Math.max(s.p05, 0.004)) * Math.pow(2, ev);
-      const shadow = clamp(Math.log2(0.015 / p05lin) * 0.4, 0, 1.1) + clamp(s.dark * 2.5, 0, 0.5);
+      let shadow = clamp(Math.log2(0.015 / p05lin) * 0.35, 0, 0.6) + clamp(s.dark * 1.5, 0, 0.2);
+      if (lowKey) shadow *= 0.35; else if (s.stdLog > 2.8) shadow *= 0.5;
+      shadow = Math.min(shadow, 0.6);
       const p99lin = linOf(s.p99) * Math.pow(2, ev);
       const high = clamp(Math.log2(p99lin / 0.9) * 0.8, 0, 1) + clamp((s.clip - 0.01) * 4, 0, 0.4);
       u.shadow = shadow * k; u.high = high * k;
       if (shadow > 0.25) notes.push('暗部提亮');
       if (high > 0.25) notes.push('高光压回');
 
-      // 3) 逆光人像：人物比背景暗很多时单独提亮人物
-      if (s.personKey !== null && s.bgKey !== null && s.personFrac > 0.04) {
-        const diff = s.bgKey - s.personKey;
-        if (diff > 1.4) { u.personEV = clamp((diff - 1.0) * 0.45, 0, 1.0) * k; notes.push('人物补光'); }
+      // 3) 逆光人像：只看脸（皮肤）的亮度。脸本身够亮就不动，避免把黑衣服、深色外套提灰
+      if (backlit(s)) {
+        u.personEV = clamp(Math.log2(linOf(0.45) / Math.pow(2, s.skinKey)) * 0.6, 0, 0.8) * k;
+        notes.push('人物补光');
+      } else if (s.personFrac > 0.04 && s.skinKey != null && s.skinFrac > 0.004) {
+        // 3b) 脸偏暗（昏暗室内、阴天）：只给人物轻轻补一点光，背景不跟着提亮，保留现场氛围
+        const faceAfter = s.skinKey + ev;
+        if (Math.pow(2, faceAfter) < linOf(0.38)) {
+          u.personEV = clamp((Math.log2(linOf(0.42)) - faceAfter) * 0.5, 0, 0.4) * k;
+          if (u.personEV > 0.12) notes.push('人脸补光');
+        }
       }
       // 4) 天空过亮：单独压暗天空，找回云层
       if (s.skyFrac > 0.03 && s.skyLg > 0.8) { u.skyEV = -clamp((s.skyLg - 0.78) * 4, 0, 0.7) * k; notes.push('天空压暗'); }
 
-      // 5) 白平衡：先部分纠正照片原本的色偏，再上滤镜色调（很强的色偏多半是故意的夕阳，少纠）
+      // 5) 白平衡：只纠正明显的偏色，而且只纠一部分。
+      //    夕阳、暖灯、室内暖光、食物的暖调大多是想要的：小偏色不管，偏暖再减半；
+      //    画面里能当参照的中性色（白墙、灰路面）太少时不纠（蓝天剪影、红日）；暗调照片不纠偏绿/偏紫
       const cast = s.castRB;
-      const kc = Math.abs(cast) < 0.9 ? 0.6 : 0.6 * 0.9 / Math.abs(cast);
-      const corr = -cast * kc * k;
-      const tcorr = -s.castG * 0.5 * k;
+      const ref = clamp(((s.neutralFrac ?? 0.3) - 0.04) / 0.12, 0, 1);
+      let corr = cast > 0 ? -clamp((cast - 0.3) * 0.25, 0, 0.15)      // 偏暖：大多是想要的，只纠一点
+                          : clamp((-cast - 0.15) * 0.5, 0, 0.3);       // 偏蓝：阴天、背阴处常见，纠一半
+      if (dusk || lowKey) corr = Math.min(corr, 0);                   // 傍晚的蓝、夜景的灯光色不纠
+      corr *= ref * k;
+      let tcorr = Math.abs(s.castG) > 0.2 && !lowKey ? -(s.castG - Math.sign(s.castG) * 0.2) * 0.3 : 0;
+      tcorr = clamp(tcorr, -0.1, 0.1) * ref * k;
       u.wb = [Math.pow(2, corr / 2 - tcorr / 3), Math.pow(2, tcorr * 2 / 3), Math.pow(2, -corr / 2 - tcorr / 3)];
-      if (cast > 0.25) notes.push('纠正偏黄'); else if (cast < -0.25) notes.push('纠正偏蓝');
-      const residual = cast * (1 - kc);
-      let temp = f.temp;
-      if (temp * residual > 0) temp -= clamp(residual * 0.04, -0.03, 0.03);
-      u.temp = temp; u.tint = f.tint;
+      if (corr < -0.04) notes.push('轻微去黄'); else if (corr > 0.04) notes.push('轻微去蓝');
+      u.temp = f.temp; u.tint = f.tint;
 
-      // 6) 对比度：原片平就多加，原片反差大就少加
-      u.contrast = clamp(f.contrast + clamp((1.9 - s.stdLog) * 0.22, -0.3, 0.3) + (shadow + high) * 0.08, -0.45, 0.9);
+      // 6) 对比度：原片平就稍微多加，原片反差大就稍微少加（暗调照片不减，免得黑色发灰）
+      let dc = clamp((1.9 - s.stdLog) * 0.15, -0.15, 0.15);
+      if (dc < 0 && lowKey) dc = 0;
+      u.contrast = clamp(f.contrast + dc + (shadow + high) * 0.05, -0.45, 0.9);
       u.pivot = clamp(f.mid, 0.3, 0.65);
 
-      // 7) 饱和度：原片淡就多加，已经很艳就少加
-      u.sat = f.sat * clamp(Math.pow(0.25 / Math.max(s.chroma, 0.05), 0.3), 0.8, 1.25);
+      // 7) 饱和度：只在原片很淡时稍补，很艳时稍减（最多 ±10%）
+      u.sat = f.sat * clamp(Math.pow(0.2 / Math.max(s.chroma, 0.05), 0.15), 0.9, 1.1);
       u.vib = f.vib;
 
       // 8) 褪色、光晕、暗角、颗粒、清晰度按原片情况缩放
@@ -135,7 +158,8 @@ export function adapt(f, s, opts) {
       u.clarity = f.clarity * (s.keyG < 0.25 ? 0.6 : 1) * k;
       u.skinSoft = s.skinFrac > 0.01 ? -0.18 * k : 0;
       u.shoulder = 1;
-      u.skinKeep = f.skinKeep;
+      // 有人脸时皮肤至少保留一半原色，滤镜的色调不会把脸染红染黄
+      u.skinKeep = s.skinFrac > 0.01 ? Math.max(f.skinKeep, 0.5) : f.skinKeep;
       if (f.skyBoost && s.skyFrac > 0.03) { u.region[1] = 1.25; }
     } else {
       // 固定模板（和一般 App 一样，每张照片同样的参数）
@@ -175,6 +199,12 @@ export function adapt(f, s, opts) {
   return { u, notes };
 }
 
+// 逆光人像：有脸、脸偏暗、背景比脸亮很多
+export function backlit(s) {
+  return s.personFrac > 0.04 && s.skinKey !== null && s.bgKey !== null && s.skinFrac > 0.004 &&
+    s.bgKey - s.skinKey > 1.2 && Math.pow(2, s.skinKey) < linOf(0.38);
+}
+
 // 照片识别结果（显示在照片上方）
 export function describe(s) {
   if (!s) return [];
@@ -184,7 +214,7 @@ export function describe(s) {
   if (s.clip > 0.03) t.push('高光过曝');
   if (s.castRB > 0.25) t.push('偏暖黄'); else if (s.castRB < -0.25) t.push('偏冷蓝');
   if (s.personFrac > 0.04) {
-    if (s.personKey !== null && s.bgKey !== null && s.bgKey - s.personKey > 1.4) t.push('逆光人像'); else t.push('有人像');
+    t.push(backlit(s) ? '逆光人像' : '有人像');
   } else if (s.skinFrac > 0.02) t.push('有皮肤');
   if (s.skyFrac > 0.03) t.push('有天空');
   if (s.stdLog < 1.3) t.push('反差小'); else if (s.stdLog > 2.6) t.push('反差大');

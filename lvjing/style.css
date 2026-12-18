@@ -56,3 +56,28 @@ nav#tabs button.on { color: #fff; font-weight: 600; }
 #sheet.hidden { display: none; }
 .sheetBox { background: #1b1b20; border-radius: 16px; padding: 16px; width: 100%; max-width: 420px; text-align: center; }
 .sheetBox img { max-width: 100%; max-height: 50vh; border-radius: 8px; -webkit-user-select: auto; user-select: auto; -webkit-touch-callout: default; }
+
+.pane[data-pane=filter] { height: auto; min-height: 196px; max-height: 268px; }
+#cats { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: none; }
+#cats::-webkit-scrollbar { display: none; }
+.chip { flex: 0 0 auto; border: 0; border-radius: 13px; padding: 4px 11px; font-size: 13px; background: #26262b; color: #bbb; }
+.chip.on { background: #ff7a45; color: #fff; }
+.chip.sort { margin-left: auto; background: #333338; color: #fff; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 4px; }
+.fItem .tw { position: relative; }
+.recTag { display: none; position: absolute; top: 3px; left: 3px; font-size: 10px; font-weight: 700; background: #ff7a45; color: #fff; border-radius: 6px; padding: 0 4px; line-height: 15px; }
+.fItem.rec .recTag { display: block; }
+.fItem .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#silRow { display: none; margin-top: 4px; }
+#badges span.rec { background: rgba(60,140,255,.7); }
+#toast { position: fixed; left: 50%; bottom: 300px; transform: translateX(-50%); background: rgba(0,0,0,.8); color: #fff; font-size: 14px; padding: 8px 14px; border-radius: 16px; display: none; z-index: 20; white-space: nowrap; }
+#sortSheet { position: fixed; inset: 0; background: rgba(0,0,0,.85); z-index: 15; display: flex; justify-content: center; padding: calc(env(safe-area-inset-top) + 12px) 12px calc(env(safe-area-inset-bottom) + 12px); }
+#sortSheet.hidden { display: none; }
+.sortBox { background: #1b1b20; border-radius: 16px; padding: 14px; width: 100%; max-width: 460px; display: flex; flex-direction: column; min-height: 0; }
+.sortHead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 16px; }
+#sortList { overflow-y: auto; flex: 1; margin-top: 10px; }
+.sRow { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #26262b; }
+.sRow canvas { width: 44px; height: 44px; border-radius: 6px; background: #222; }
+.sName { flex: 1; font-size: 14px; }
+.sRow .pill { padding: 6px 12px; font-size: 14px; }
+.fItem, .fItem img, .fItem canvas { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

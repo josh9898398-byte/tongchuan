@@ -163,6 +163,25 @@ export function analyze(data, w, h, person) {
   const base = new Float32Array(n);
   for (let i = 0; i < n; i++) base[i] = baseN[i] * 10 - 10;
 
+  // ---- 剪影前景：人物 + 比天空暗得多的部分（大津法自动找亮暗分界）----
+  const SB = 128, sh0 = new Float64Array(SB);
+  for (let i = 0; i < n; i++) sh0[Math.max(0, Math.min(SB - 1, Math.floor((base[i] + 10) / 10 * SB)))]++;
+  let sAll = 0; for (let i = 0; i < SB; i++) sAll += i * sh0[i];
+  let wB = 0, sBk = 0, best = -1, bi = SB >> 1;
+  for (let i = 0; i < SB; i++) {
+    wB += sh0[i]; if (!wB) continue; const wF = n - wB; if (!wF) break;
+    sBk += i * sh0[i]; const mB = sBk / wB, mF = (sAll - sBk) / wF; const v = wB * wF * (mB - mF) * (mB - mF);
+    if (v > best) { best = v; bi = i; }
+  }
+  const silThr = (bi + 0.5) / SB * 10 - 10;
+  let fg = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const t = Math.min(1, Math.max(0, (base[i] - (silThr - 0.5)) / 1.0)); const dk = (1 - t * t * (3 - 2 * t)) * (1 - sky[i]);
+    fg[i] = person ? Math.max(person[i], dk) : dk;
+  }
+  fg = clamp01(guided(guide, fg, w, h, Math.max(3, rr >> 1), 0.003));
+  let fgSum = 0; for (let i = 0; i < n; i++) fgSum += fg[i];
+
   // ---- 模糊图（柔光、光晕用），尺寸缩小 4 倍 ----
   const bw = Math.max(8, Math.round(w / 4)), bh = Math.max(8, Math.round(h / 4));
   const sR = new Float32Array(bw * bh), sG = new Float32Array(bw * bh), sB = new Float32Array(bw * bh), sH = new Float32Array(bw * bh);
@@ -241,6 +260,7 @@ export function analyze(data, w, h, person) {
     hasPersonModel: !!person,
     skinInPerson,
     neutralFrac: ncount / n,
+    silThr, silFrac: fgSum / n,
   };
   // 夜景：整体很暗又有亮灯。画面里有一大片亮天空的是白天的逆光/剪影，不算夜景
   stats.isNight = stats.p50 < 0.2 && stats.p99 > 0.75 && !(stats.skyFrac > 0.05 && stats.skyLg > 0.7);
@@ -252,7 +272,7 @@ export function analyze(data, w, h, person) {
     mask[i * 4] = Math.round(skin[i] * 255);
     mask[i * 4 + 1] = Math.round(sky[i] * 255);
     mask[i * 4 + 2] = Math.round((person ? person[i] : 0) * 255);
-    mask[i * 4 + 3] = 255;
+    mask[i * 4 + 3] = Math.round(fg[i] * 255);
   }
   return { stats, w, h, base, mask, blur, bw, bh };
 }

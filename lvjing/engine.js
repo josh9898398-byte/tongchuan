@@ -17,6 +17,7 @@ uniform float uHS[8]; uniform float uHSat[8]; uniform float uHL[8];
 uniform float uStrength, uSkinKeep; uniform vec3 uRegion;
 uniform float uPostContrast, uPostSat, uGrain, uVignette, uBloom, uSoft, uCA;
 uniform vec3 uBloomTint;
+uniform float uSil, uSilMode, uSilThr, uSilWarm; uniform vec3 uSilTop, uSilMid, uSilBot;
 uniform int uNPts; uniform vec4 uPt[4]; uniform vec4 uPtAdj[4];
 
 vec3 toLin(vec3 c){ c=clamp(c,0.,1.); return mix(c/12.92, pow((c+0.055)/1.055, vec3(2.4)), step(0.04045, c)); }
@@ -100,6 +101,30 @@ void main(){
   col = gg + (col-gg)*max(0.,uPostSat*(1.+pSat));
   col += vec3(pTemp, 0., -pTemp)*0.12;
 
+  // ===== 剪影：前景压黑，背景加浓或换成渐变天空 =====
+  if(uSil>0.001){
+    float fgm = m.a;
+    float lr = log2(max(luma(toLin(src)),1e-5));
+    float hard = 1.-smoothstep(uSilThr-0.3, uSilThr+0.3, lr);     // 原图分辨率的亮暗分界，让边缘（头发、树枝）更利落
+    float zone = 1.-abs(2.*fgm-1.);
+    float fg = clamp(mix(fgm, hard, zone*0.85), 0., 1.);
+    float gl0 = luma(col);
+    vec3 bg;
+    if(uSilMode<0.5){
+      bg = gl0 + (col-gl0)*1.4;
+      bg += vec3(0.06,0.015,-0.05)*uSilWarm;
+      bg = sCurve3(clamp(bg,0.,1.), 0.22, 0.5);
+    } else {
+      float t = uv.y;
+      vec3 gr = t<0.55 ? mix(uSilTop, uSilMid, smoothstep(0.,0.55,t)) : mix(uSilMid, uSilBot, smoothstep(0.55,0.95,t));
+      bg = gr * (0.72 + 0.56*gl0);
+    }
+    bg = clamp(bg,0.,1.);
+    vec3 dark = vec3(0.025,0.022,0.03) + bg*0.05;
+    vec3 fgc = mix(col, dark, uSil);
+    col = mix(bg, fgc, fg);
+  }
+
   // ===== 光晕、柔光、暗角、颗粒 =====
   vec4 bl = texture(uBlur, uv);
   vec3 cl2 = toLin(clamp(col,0.,1.));
@@ -182,6 +207,8 @@ export class Engine {
     gl.uniform1fv(L.uHS, u.hs); gl.uniform1fv(L.uHSat, u.hsat); gl.uniform1fv(L.uHL, u.hl);
     f('uStrength', u.strength); f('uSkinKeep', u.skinKeep); v3('uRegion', u.region);
     f('uPostContrast', u.postContrast); f('uPostSat', u.postSat); f('uGrain', u.grain); f('uVignette', u.vignette);
+    f('uSil', u.sil || 0); f('uSilMode', u.silMode || 0); f('uSilThr', u.silThr ?? -3); f('uSilWarm', u.silWarm || 0);
+    v3('uSilTop', u.silTop || [0, 0, 0]); v3('uSilMid', u.silMid || [0, 0, 0]); v3('uSilBot', u.silBot || [0, 0, 0]);
     f('uBloom', u.bloom); f('uSoft', u.soft); f('uCA', u.ca); v3('uBloomTint', u.bloomTint);
     const pts = (o.points || []).slice(0, 4);
     gl.uniform1i(L.uNPts, pts.length);

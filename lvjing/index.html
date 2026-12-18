@@ -37,7 +37,9 @@
 
 <section id="panel">
   <div class="pane" data-pane="filter">
+    <div id="cats"></div>
     <div id="strip"></div>
+    <div id="silRow"><div id="silModes" class="chips"></div><div id="silDepth"></div></div>
     <div class="row">
       <div id="strengthSlot" class="grow"></div>
       <label class="switch"><input type="checkbox" id="adaptiveToggle" checked><span>自适应</span></label>
@@ -72,6 +74,17 @@
     <button id="closeSheet" class="pill wide">返回继续修</button>
   </div>
 </div>
+
+<div id="sortSheet" class="hidden">
+  <div class="sortBox">
+    <div class="sortHead"><b>调整滤镜顺序</b><button id="sortDone" class="pill accent">完成</button></div>
+    <div class="small">点「置顶」直接放到最前，或用 ↑ ↓ 一格一格移。顺序存在这台手机上。<br>小技巧：在滤镜条上长按某个滤镜，也会直接放到最前。</div>
+    <div class="row"><label class="switch"><input type="checkbox" id="recToggle"><span>滤镜条最前面显示「推荐」</span></label>
+      <button id="sortReset" class="pill">恢复默认顺序</button></div>
+    <div id="sortList"></div>
+  </div>
+</div>
+<div id="toast"></div>
 
 <script type="module" src="app.js"></script>
 </body>

@@ -1,6 +1,6 @@
 import { Engine } from './engine.js';
 import { analyze, resampleMask, countFaces } from './analyze.js';
-import { FILTERS, ADJ_DEFAULT, adapt, describe } from './filters.js';
+import { FILTERS, ADJ_DEFAULT, adapt, describe, CATS, SIL_MODES, recommend } from './filters.js';
 
 const $ = s => document.querySelector(s);
 const PREVIEW_MAX = 2048, ANALYSIS_MAX = 512, MAX_AREA = 16_700_000;
@@ -16,7 +16,23 @@ const state = {
   adj: { ...ADJ_DEFAULT }, region: { person: 100, sky: 100, bg: 100, skinKeep: null },
   points: [], sel: -1, tab: 'filter', showMask: false, bypass: false, date: false, dateTouched: false, dateText: '',
   personModel: null, notes: [],
+  cat: 'all', sil: { mode: 0, depth: 90 }, rec: [], faces: 0,
+  order: loadOrder(), showRec: localStorage.getItem('zsy-show-rec') !== '0',
 };
+
+// ---------- 滤镜顺序（存在手机上）----------
+function loadOrder() {
+  const def = FILTERS.filter(f => !f.none).map(f => f.id);
+  let saved = [];
+  try { saved = JSON.parse(localStorage.getItem('zsy-filter-order') || '[]'); } catch (e) {}
+  const ok = saved.filter(id => def.includes(id));
+  return [...ok, ...def.filter(id => !ok.includes(id))];
+}
+function saveOrder() { try { localStorage.setItem('zsy-filter-order', JSON.stringify(state.order)); } catch (e) {} }
+function moveFilter(id, to) {
+  const o = state.order, i = o.indexOf(id); if (i < 0) return;
+  o.splice(i, 1); o.splice(Math.max(0, Math.min(o.length, to)), 0, id); saveOrder();
+}
 
 const view = $('#view');
 let engine;
@@ -84,7 +100,7 @@ async function openFile(file) {
     state.faceSrc = pc;
     const d = await exifDate(file);
     state.dateText = `'${d[0].slice(2)} ${+d[1]} ${+d[2]}`;
-    state.points = []; state.sel = -1;
+    state.points = []; state.sel = -1; state.faces = 0;
     runAnalysis(null);
     $('#empty').style.display = 'none'; $('#wrap').style.display = 'block'; $('#compareBtn').style.display = 'block';
     $('#saveBtn').disabled = false;
@@ -100,7 +116,10 @@ function runAnalysis(personMask) {
   const c = state.analysisCanvas, w = c.width, h = c.height;
   const data = ctx2d(c, true).getImageData(0, 0, w, h).data;
   const a = analyze(data, w, h, personMask);
+  a.stats.faces = state.faces || 0;
   state.stats = a.stats;
+  state.rec = recommend(a.stats);
+  thumbVer++;
   engine.setAnalysis(a);
 }
 
@@ -162,6 +181,7 @@ function uniforms(f = state.filter, strength = state.strength / 100, withUser = 
     adaptive: state.adaptive, strength,
     adj: withUser ? state.adj : ADJ_DEFAULT,
     region: withUser ? state.region : null,
+    sil: state.sil,
   });
 }
 function pointsUniform() {
@@ -204,37 +224,108 @@ function drawBadges() {
   describe(state.stats).forEach(t => add(t));
   if (state.adaptive && !state.filter.none && state.notes.length) add('已自动：' + state.notes.join(' · '), 'do');
   if (!state.adaptive && !state.filter.none) add('固定模板（没有自适应）');
+  const r = state.rec.find(x => x.id === state.filter.id);
+  if (r) add('推荐理由：' + r.why, 'rec');
   if (badgeExtra) add(badgeExtra);
 }
 
 // ---------- 滤镜条 ----------
+let thumbVer = 0;
+const items = new Map();
+function itemFor(f) {
+  if (items.has(f.id)) return items.get(f.id);
+  const it = document.createElement('div'); it.className = 'fItem'; it.dataset.id = f.id;
+  it.innerHTML = `<div class="tw"><canvas width="136" height="136"></canvas><b class="recTag">荐</b></div><div class="nm">${f.name}</div>`;
+  // 点一下选滤镜；长按把它放到最前面
+  let timer = 0, sx = 0, sy = 0, longDone = false;
+  it.addEventListener('pointerdown', e => { longDone = false; sx = e.clientX; sy = e.clientY;
+    if (f.none) return;
+    timer = setTimeout(() => { longDone = true; moveFilter(f.id, 0); toast(`已把「${f.name}」放到最前面`); buildStrip(); }, 550); });
+  it.addEventListener('pointermove', e => { if (Math.hypot(e.clientX - sx, e.clientY - sy) > 10) clearTimeout(timer); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => it.addEventListener(ev, () => clearTimeout(timer)));
+  it.addEventListener('click', () => { if (!longDone) selectFilter(f); });
+  it.addEventListener('contextmenu', e => e.preventDefault());
+  items.set(f.id, it);
+  return it;
+}
+function stripIds() {
+  const recIds = state.showRec && state.stats ? state.rec.map(r => r.id) : [];
+  if (state.cat === 'all') return ['none', ...recIds, ...state.order.filter(id => !recIds.includes(id))];
+  const cat = CATS.find(c => c[0] === state.cat);
+  return ['none', 'auto', ...state.order.filter(id => cat[2].includes(id))];
+}
 function buildStrip() {
   const strip = $('#strip');
-  if (!strip.children.length) {
-    FILTERS.forEach(f => {
-      const it = document.createElement('div'); it.className = 'fItem'; it.dataset.id = f.id;
-      it.innerHTML = `<canvas width="136" height="136"></canvas><div>${f.name}</div>`;
-      it.addEventListener('click', () => selectFilter(f));
-      strip.appendChild(it);
-    });
-  }
+  const recIds = state.showRec ? state.rec.map(r => r.id) : [];
+  const ids = stripIds();
+  strip.replaceChildren(...ids.map(id => itemFor(FILTERS.find(f => f.id === id))));
+  [...strip.children].forEach((it, i) => it.classList.toggle('rec', state.cat === 'all' && i >= 1 && i <= recIds.length));
+  [...strip.children].forEach(it => it.classList.toggle('on', it.dataset.id === state.filter.id));
   if (!state.stats) return;
   const T = 136, w = state.prevW, h = state.prevH;
   const crop = w > h ? [(1 - h / w) / 2, 0, h / w, 1] : [0, (1 - w / h) / 2, 1, w / h];
+  const key = thumbVer + '_' + state.adaptive + '_' + state.sil.mode;
   [...strip.children].forEach(it => {
+    if (it.dataset.key === key) return;
     const f = FILTERS.find(x => x.id === it.dataset.id);
     const { u } = uniforms(f, 0.8, false);
     const px = engine.renderPixels(u, T, T, { crop, fullW: state.fullW, fullH: state.fullH });
     it.querySelector('canvas').getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer), T, T), 0, 0);
-    it.classList.toggle('on', f === state.filter);
+    it.dataset.key = key;
   });
 }
+function buildCats() {
+  const box = $('#cats'); box.innerHTML = '';
+  CATS.forEach(([id, name]) => {
+    const b = document.createElement('button'); b.className = 'chip' + (state.cat === id ? ' on' : ''); b.textContent = name;
+    b.onclick = () => { state.cat = id; buildCats(); buildStrip(); $('#strip').scrollLeft = 0; };
+    box.appendChild(b);
+  });
+  const so = document.createElement('button'); so.className = 'chip sort'; so.textContent = '排序';
+  so.onclick = openSort; box.appendChild(so);
+}
+let toastT = 0;
+function toast(t) { const el = $('#toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => { el.style.display = 'none'; }, 1800); }
+
+// ---------- 排序页 ----------
+function openSort() { buildSortList(); $('#sortSheet').classList.remove('hidden'); }
+function buildSortList() {
+  const L = $('#sortList'); L.innerHTML = '';
+  $('#recToggle').checked = state.showRec;
+  state.order.forEach((id, i) => {
+    const f = FILTERS.find(x => x.id === id);
+    const row = document.createElement('div'); row.className = 'sRow';
+    const src = items.get(id)?.querySelector('canvas');
+    const c = document.createElement('canvas'); c.width = c.height = 68;
+    if (src && state.stats) c.getContext('2d').drawImage(src, 0, 0, 68, 68);
+    const nm = document.createElement('div'); nm.className = 'sName'; nm.textContent = `${i + 1}. ${f.name}`;
+    const mk = (t, fn, dis) => { const b = document.createElement('button'); b.className = 'pill'; b.textContent = t; b.disabled = dis; b.onclick = () => { fn(); buildSortList(); buildStrip(); }; return b; };
+    row.append(c, nm, mk('置顶', () => moveFilter(id, 0), i === 0), mk('↑', () => moveFilter(id, i - 1), i === 0), mk('↓', () => moveFilter(id, i + 1), i === state.order.length - 1));
+    L.appendChild(row);
+  });
+}
+$('#sortDone').onclick = () => $('#sortSheet').classList.add('hidden');
+$('#sortReset').onclick = () => { localStorage.removeItem('zsy-filter-order'); state.order = loadOrder(); buildSortList(); buildStrip(); };
+$('#recToggle').onchange = e => { state.showRec = e.target.checked; localStorage.setItem('zsy-show-rec', state.showRec ? '1' : '0'); buildStrip(); };
+
+// ---------- 剪影设置 ----------
+let silDepthSl;
+function buildSil() {
+  const row = $('#silModes'); row.innerHTML = '';
+  SIL_MODES.forEach((m, i) => {
+    const b = document.createElement('button'); b.className = 'chip' + (state.sil.mode === i ? ' on' : ''); b.textContent = m.name;
+    b.onclick = () => { state.sil.mode = i; buildSil(); render(); const it = items.get('silhouette'); if (it) { it.dataset.key = ''; buildStrip(); } };
+    row.appendChild(b);
+  });
+  $('#silRow').style.display = state.filter.sil ? 'block' : 'none';
+}
+
 function selectFilter(f) {
   state.filter = f;
   state.region.skinKeep = null;
   applyFilterDefaults();
   [...$('#strip').children].forEach(it => it.classList.toggle('on', it.dataset.id === f.id));
-  refreshPanels(); render();
+  buildSil(); refreshPanels(); render();
 }
 function applyFilterDefaults() {
   if (!state.dateTouched) { state.date = !!state.filter.date; $('#dateToggle').checked = state.date; drawDate(); }
@@ -245,6 +336,7 @@ let strengthSl;
 function buildPanels() {
   strengthSl = slider($('#strengthSlot'), { label: '滤镜强度', min: 0, max: 100, value: state.strength, def: 80, fmt: v => v + '%', onInput: v => { state.strength = v; render(); } });
   $('#adaptiveToggle').addEventListener('change', e => { state.adaptive = e.target.checked; buildStrip(); render(); });
+  silDepthSl = slider($('#silDepth'), { label: '剪影深浅', min: 0, max: 100, value: state.sil.depth, def: 90, fmt: v => v + '%', onInput: v => { state.sil.depth = v; render(); } });
 
   const A = [
     ['exposure', '曝光'], ['contrast', '对比度'], ['highlights', '高光'], ['shadows', '阴影'], ['temp', '色温'], ['tint', '色调（绿↔粉）'],
@@ -419,8 +511,10 @@ $('#shareBtn').addEventListener('click', async () => {
 $('#closeSheet').addEventListener('click', () => { $('#sheet').classList.add('hidden'); });
 
 buildPanels();
+buildCats();
 buildStrip();
+buildSil();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // 测试用接口
-window.__app = { state, openFile, selectFilter, FILTERS, exportImage, engine, uniforms, render, detectPerson };
+window.__app = { state, openFile, selectFilter, FILTERS, exportImage, engine, uniforms, render, detectPerson, buildStrip, moveFilter, openSort };

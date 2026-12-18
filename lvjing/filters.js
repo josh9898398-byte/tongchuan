@@ -46,6 +46,51 @@ const RAW = [
     hue: { green: [-12, 0.8, -0.03], yellow: [0, 0.85, 0] }, grain: 0.025, soft: 0.08 },
   { id: 'scenery', name: '蓝天风景', mid: 0.46, contrast: 0.22, sat: 1.1, vib: 0.3, clarity: 0.3,
     hue: { blue: [0, 1.25, -0.06], cyan: [0, 1.15, -0.02], green: [-5, 1.1, 0] }, skyBoost: 1 },
+  // ---- 第二批：市面主流风格 ----
+  { id: 'fuji_cn', name: '富士经典负片', mid: 0.45, contrast: 0.28, sat: 0.8, fade: 0.03, sh: [0, 0.01, 0.03], hi: [0.03, 0.015, -0.01],
+    hue: { red: [-4, 1.1, -0.02], yellow: [-6, 0.9, 0], green: [-8, 0.7, -0.03], cyan: [0, 0.8, 0], blue: [-6, 0.85, -0.02] }, grain: 0.03, vignette: 0.1 },
+  { id: 'portra', name: '柯达 Portra', mid: 0.5, contrast: 0.06, sat: 0.9, temp: 0.015, fade: 0.03, sh: [0.005, 0.005, 0.01], hi: [0.02, 0.012, -0.005],
+    hue: { orange: [2, 0.95, 0.02], red: [0, 0.95, 0], green: [-6, 0.85, 0], blue: [-4, 0.85, 0.01] }, soft: 0.06, grain: 0.03, skinKeep: 0.4 },
+  { id: 'vsco', name: 'VSCO 低饱和', mid: 0.5, contrast: 0.04, sat: 0.72, fade: 0.08, white: 0.97, temp: 0.005, sh: [-0.005, 0.005, 0.015],
+    hue: { green: [10, 0.7, 0], blue: [0, 0.8, 0.02] }, grain: 0.02 },
+  { id: 'kr_pink', name: '韩系粉嫩', mid: 0.58, contrast: -0.08, sat: 0.92, tint: -0.012, fade: 0.05, hi: [0.02, 0.01, 0.015],
+    hue: { red: [-6, 1.05, 0.02], orange: [0, 0.95, 0.03], magenta: [0, 1.1, 0.02] }, soft: 0.15, bloom: 0.1, bloomTint: [1, 0.9, 0.95], skinKeep: 0.5 },
+  { id: 'morandi', name: '莫兰迪高级灰', mid: 0.5, contrast: -0.02, sat: 0.55, fade: 0.09, white: 0.95, temp: 0.01, sh: [0.01, 0.01, 0.01],
+    hue: { green: [-6, 0.85, 0], blue: [0, 0.85, 0.02] }, grain: 0.02 },
+  { id: 'moody', name: '暗调情绪', mid: 0.36, contrast: 0.3, sat: 0.75, fade: 0.04, sh: [-0.01, 0.01, 0.03], hi: [0.02, 0.012, -0.01],
+    hue: { green: [-15, 0.55, -0.06], yellow: [-8, 0.8, -0.03], blue: [-5, 0.85, -0.04] }, vignette: 0.3, grain: 0.03, skinKeep: 0.5 },
+  { id: 'black_gold', name: '黑金夜景', mid: 0.36, contrast: 0.3, sat: 1.05, sh: [0, -0.005, -0.02], hi: [0.03, 0.015, -0.02],
+    hue: { red: [12, 0.9, 0], orange: [0, 1.25, 0.02], yellow: [-18, 1.1, 0], green: [-50, 0.25, -0.05], cyan: [0, 0.05, -0.08], blue: [0, 0.05, -0.1], purple: [0, 0.1, -0.06], magenta: [20, 0.3, -0.04] },
+    bloom: 0.35, bloomTint: [1, 0.8, 0.5], vignette: 0.2, skinKeep: 0.6 },
+  { id: 'cyberpunk', name: '赛博朋克', mid: 0.38, contrast: 0.25, sat: 1.2, temp: -0.03, tint: -0.02, sh: [0.01, -0.01, 0.05], hi: [0.04, -0.005, 0.04],
+    hue: { red: [-15, 1.2, 0], orange: [-25, 1.1, 0], yellow: [-40, 0.8, 0], green: [60, 0.5, -0.05], cyan: [10, 1.2, 0], blue: [15, 1.2, 0] },
+    bloom: 0.4, bloomTint: [0.9, 0.6, 1], vignette: 0.2, skinKeep: 0.6 },
+  { id: 'golden', name: '金色夕阳', mid: 0.5, contrast: 0.15, sat: 1.12, temp: 0.06, sh: [0.01, 0, -0.02], hi: [0.05, 0.025, -0.03],
+    hue: { orange: [-3, 1.15, 0.02], yellow: [-8, 1.15, 0.02], blue: [10, 0.8, 0], green: [-15, 0.85, 0] }, bloom: 0.35, bloomTint: [1, 0.75, 0.45], vignette: 0.12, skinKeep: 0.45 },
+  { id: 'sea_blue', name: '清透海蓝', mid: 0.55, contrast: 0.12, temp: -0.025, vib: 0.2, fade: 0.02, hi: [0, 0.01, 0.02], clarity: 0.1,
+    hue: { blue: [-8, 1.2, 0.02], cyan: [-5, 1.25, 0.03], green: [20, 0.85, 0] }, skinKeep: 0.6 },
+  { id: 'us_retro', name: '美式复古', mid: 0.47, contrast: 0.18, sat: 0.95, temp: 0.035, fade: 0.08, white: 0.95, sh: [0.02, 0.01, -0.02], hi: [0.03, 0.02, -0.03],
+    hue: { red: [5, 1.1, -0.02], orange: [0, 1.1, 0], blue: [10, 0.75, 0], green: [-20, 0.8, 0] }, grain: 0.06, vignette: 0.22, soft: 0.08 },
+  { id: 'silhouette', name: '剪影', mid: 0.42, contrast: 0.25, sat: 1.15, temp: 0.02, sil: true, skinKeep: 0 },
+];
+
+// 分类（一个滤镜可以在几个分类里）
+export const CATS = [
+  ['all', '全部'],
+  ['portrait', '人像', ['portra', 'jp_cream', 'jp_fresh', 'kr_pink', 'vsco', 'ccd_cool', 'ccd_warm', 'polaroid', 'fuji_cn']],
+  ['film', '胶片', ['fuji', 'fuji_cn', 'kodak', 'portra', 'polaroid', 'vintage', 'us_retro', 'hk', 'bw_film']],
+  ['scenery', '风景', ['scenery', 'sea_blue', 'golden', 'forest', 'teal_orange', 'fuji_cn', 'morandi', 'silhouette']],
+  ['night', '夜景', ['night', 'black_gold', 'cyberpunk', 'moody', 'hk']],
+  ['food', '美食', ['food', 'kodak', 'jp_cream', 'us_retro']],
+  ['bw', '黑白', ['bw', 'bw_film']],
+  ['creative', '创意', ['silhouette', 'cyberpunk', 'black_gold', 'teal_orange', 'moody', 'morandi', 'vsco']],
+];
+// 剪影背景
+export const SIL_MODES = [
+  { name: '原天空' },
+  { name: '夕阳橙', top: [0.2, 0.16, 0.36], mid: [0.95, 0.45, 0.22], bot: [1, 0.8, 0.42] },
+  { name: '蓝调', top: [0.05, 0.09, 0.25], mid: [0.2, 0.36, 0.66], bot: [0.62, 0.68, 0.86] },
+  { name: '粉紫', top: [0.26, 0.18, 0.46], mid: [0.86, 0.46, 0.66], bot: [1, 0.76, 0.66] },
 ];
 
 export const FILTERS = RAW.map(f => {
@@ -175,10 +220,21 @@ export function adapt(f, s, opts) {
     u.grain *= k; u.vignette *= k; u.bloom *= k; u.soft *= k; u.ca *= k;
   }
 
+  // 剪影
+  if (f.sil) {
+    const so = opts.sil || { mode: 0, depth: 90 };
+    const m = SIL_MODES[so.mode] || SIL_MODES[0];
+    u.sil = so.depth / 100; u.silMode = so.mode; u.silThr = s.silThr;
+    if (so.mode > 0) { u.silTop = m.top; u.silMid = m.mid; u.silBot = m.bot; }
+    // 原天空模式：天空本来没颜色（阴天、白天）时加一点暖色，像傍晚
+    u.silWarm = adaptive ? clamp((0.2 - s.chroma) / 0.12, 0, 1) * (s.castRB < 0.3 ? 1 : 0.4) : 0.5;
+    u.skinKeep = 0;
+  }
+
   // 用户分区设置
   if (region) {
     u.region = [region.person / 100, (region.sky / 100) * u.region[1], region.bg / 100];
-    if (region.skinKeep !== null && region.skinKeep !== undefined) u.skinKeep = region.skinKeep / 100;
+    if (region.skinKeep !== null && region.skinKeep !== undefined && !f.sil) u.skinKeep = region.skinKeep / 100;
   }
   if (u.bw > 0) u.skinKeep = 0;
 
@@ -219,4 +275,33 @@ export function describe(s) {
   if (s.skyFrac > 0.03) t.push('有天空');
   if (s.stdLog < 1.3) t.push('反差小'); else if (s.stdLog > 2.6) t.push('反差大');
   return t;
+}
+
+// ---------- 按照片特点推荐滤镜 ----------
+// 返回 [{ id, why }]，最多 3 个；why 是给人看的一句理由
+export function recommend(s) {
+  if (!s) return [];
+  const faces = s.faces || 0;
+  const out = [];
+  const add = (id, why, score) => { const o = out.find(x => x.id === id); if (o) { if (score > o.score) { o.score = score; o.why = why; } } else out.push({ id, why, score }); };
+  const skyBright = s.skyFrac > 0.03 && s.skyLg > 0.6;
+  const glow = s.bright > 0.08 && s.castRB > 0.3;              // 画面里有一大片暖色亮光（太阳、夕阳天空）
+  const night = s.isNight && !glow;
+  const warm = s.castRB > 0.2 && s.chroma > 0.15;
+  const silFit = backlit(s) || (s.stdLog > 2.4 && (s.bright > 0.08 || skyBright) && (s.p50 < 0.4 || s.stdLog > 2.8));
+  if (silFit && s.silFrac > 0.06 && s.silFrac < 0.85) add('silhouette', glow ? '逆光，主体偏暗' : '主体暗、天空亮', 8.5);
+  if (glow) { add('golden', '夕阳暖光', 8); add('kodak', '夕阳暖光', 4); }
+  else if (warm && !night && !faces) add('golden', '暖色调画面', 6);
+  if (night) {
+    const colorful = Math.abs(s.castG) > 0.2 || s.chroma > 0.2;
+    add('black_gold', '夜景灯光', 7); add(colorful ? 'cyberpunk' : 'night', colorful ? '夜景彩色灯光' : '夜景', 6.5);
+  } else if (Math.abs(s.castG) > 0.25 && s.chroma > 0.12) add('cyberpunk', '彩色灯光', 6);
+  if (faces >= 3) { add('portra', '多人合影', 7); add('fuji_cn', '多人合影', 5); }
+  else if (faces > 0) { add('portra', '人像', 7); add(s.keyG > 0.4 ? 'kr_pink' : 'jp_cream', '人像', 6); }
+  if (!s.isNight && s.skyFrac > 0.08 && !glow) { add('scenery', '有天空', 6); add('sea_blue', '有天空', 5); }
+  if (!faces && !s.skyFrac && warm && !s.isNight && !glow) add('food', '暖色、颜色多（像食物）', 5);
+  if (s.chroma < 0.07 && !s.isNight) { add('morandi', '颜色本来就淡', 5); add('bw', '颜色本来就淡', 4.5); }
+  if (s.lowKey && !night) add('moody', '暗调画面', 5);
+  if (out.length < 3) { add('fuji', '常用百搭', 2); add('vsco', '常用百搭', 1.5); add('kodak', '常用百搭', 1); }
+  return out.sort((a, b) => b.score - a.score).slice(0, 3);
 }
